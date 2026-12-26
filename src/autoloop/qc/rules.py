@@ -125,6 +125,7 @@ def run_sequence_qc(
                         max_depth_m=geom.max_depth_m,
                         min_pts=geom.min_lidar_pts_in_2d_box,
                         max_iqr_m=geom.max_depth_iqr_m,
+                        core_crop_ratio=geom.depth_core_crop_ratio,
                     )
                     if depth_stats.is_empty:
                         flags.append(
@@ -157,6 +158,8 @@ def run_sequence_qc(
                                     "num_points": depth_stats.num_points,
                                     "median_depth_m": round(depth_stats.median_depth_m or 0.0, 2),
                                     "iqr_depth_m": round(depth_stats.iqr_depth_m or 0.0, 2),
+                                    "core_used": depth_stats.core_used,
+                                    "core_num_points": depth_stats.core_num_points,
                                 },
                             )
                         )

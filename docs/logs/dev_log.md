@@ -48,6 +48,18 @@
 
 ---
 
+## Decision Agent & Calibration Push · 2026-12-27 (`ADR-007`..`ADR-010`, Round 2 Red-Team)
+- **Proposer vs. Critic Deliberation:** `tech-lead-decider` proposed `ADR-007`..`ADR-010` from real repo metrics; `adversarial-critic` flagged critical design flaws (`lidar_anomaly >= 0.85` unreachable & semantically inverted, `vlm_status` gap, `Person`/`DontCare` eval FP penalty, release-gate provenance holes) — all reconciled before coding.
+- **Persistent Workspace Customizations:** Created `.agents/skills/autoloop-decider/SKILL.md`, `references/decision_charter.md`, and `AGENTS.md`.
+- **In-Repo Decision Engine:** Built `src/autoloop/decision/`, `configs/decision_policy.yaml`, CLI `autoloop decide`, and Control Tower View `08 Decision Agent`.
+- **Real KITTI Calibrated EDA (`depth_core_crop_ratio: 0.50`, `Person` ignored):**
+  - `QC_DEPTH_NOISY`: `20,007 -> 6,113` (**`-69.4%`**; `train_pool`: `14.6%`).
+  - `QC_EMPTY_LIDAR_2D`: `34 -> 34` (invariant), `QC_DEGENERATE_2D`: `18 -> 18` (invariant), `QC_PROJ_3D_2D_MISMATCH`: `47 -> 29`.
+  - Automated `ADR-010` skew warnings active (`val` ped `63.4%` vs `train_pool` `10.3%`, `6.16×`; `val` car `33.3%` vs `84.7%`; `golden_test` ped `24.4%` vs `10.3%`, `2.37×`).
+- **Round 2 Red-Team Audit:** All `15/15` findings (`R2-01`..`R2-15`) resolved and logged in [`docs/logs/red_team_audit.md`](red_team_audit.md).
+
+---
+
 ## Session Log Template
 
 ### YYYY-MM-DD · Week X Day Y

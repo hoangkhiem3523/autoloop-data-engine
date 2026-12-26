@@ -654,6 +654,9 @@
       <button data-view="eval" data-idx="07" data-title="Eval &amp; Gate">
         <span class="nav-idx">07</span><span>Eval &amp; Gate</span><span class="nav-cnt" id="cnt-eval">—</span>
       </button>
+      <button data-view="decision" data-idx="08" data-title="Decision Agent">
+        <span class="nav-idx">08</span><span>Decision Agent</span><span class="nav-cnt" id="cnt-decision">—</span>
+      </button>
     </nav>
 
     <div class="rail-readiness">
@@ -980,6 +983,100 @@ python training/colab/02_run_vlm_critic.py --stage1-gate stage1_gate.json --imag
                 </tr>
               </thead>
               <tbody id="onnx-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- 08 DECISION AGENT -->
+      <section id="view-decision" class="view">
+        <div id="dec-next-notice"></div>
+        <div class="telemetry" id="dec-telemetry"></div>
+
+        <div class="section">
+          <div class="sec-head">
+            <h2>08.1 / Autonomous Next-Action Verdict</h2>
+            <span class="legend mono" id="dec-policy-meta">policy=—</span>
+          </div>
+          <div class="table-frame" style="padding:14px;">
+            <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:12px; flex-wrap:wrap;">
+              <div>
+                <div class="mono" style="font-size:13px; font-weight:600;" id="dec-action-title">—</div>
+                <div style="font-size:12px; color:var(--ink-2); margin-top:6px;" id="dec-action-rationale">—</div>
+                <div class="mono" style="font-size:11px; color:var(--ink-3); margin-top:6px;" id="dec-action-blockers"></div>
+              </div>
+              <span class="tag" id="dec-action-risk">—</span>
+            </div>
+            <div style="margin-top:10px; padding:8px 10px; background:var(--paper); border:1px solid var(--rule); display:flex; align-items:center; justify-content:space-between; gap:8px;">
+              <code class="mono" style="font-size:11px;" id="dec-action-cmd">—</code>
+              <button class="btn" id="dec-copy-cmd-btn">Copy</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="section">
+          <div class="sec-head">
+            <h2>08.2 / Auto-Triage Policy Queue (train_pool only)</h2>
+            <div style="display:flex; gap:6px; flex-wrap:wrap;">
+              <button class="btn" id="dec-dryrun-btn">Re-evaluate Dry-Run</button>
+              <button class="btn" id="dec-apply-btn" style="border-color:var(--accent); color:var(--accent);">Apply Auto-Triage</button>
+            </div>
+          </div>
+          <div class="table-frame">
+            <table>
+              <thead>
+                <tr>
+                  <th>Seq / Frame</th>
+                  <th>Verdict</th>
+                  <th>VLM Status</th>
+                  <th class="num">Eff. Score</th>
+                  <th class="num">Conf.</th>
+                  <th>Rules</th>
+                  <th>Rationale</th>
+                </tr>
+              </thead>
+              <tbody id="dec-triage-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="section">
+          <div class="sec-head">
+            <h2>08.3 / Model Release Gate &amp; Policy Guardrails</h2>
+            <span class="tag" id="dec-release-tag">PENDING</span>
+          </div>
+          <div class="table-frame">
+            <table>
+              <thead>
+                <tr>
+                  <th>Guardrail</th>
+                  <th class="num">Threshold / Value</th>
+                  <th>Source</th>
+                </tr>
+              </thead>
+              <tbody id="dec-guardrails-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="section">
+          <div class="sec-head">
+            <h2>08.4 / Decision Audit Trail</h2>
+            <span class="legend" id="dec-ledger-count">0 records</span>
+          </div>
+          <div class="table-frame">
+            <table>
+              <thead>
+                <tr>
+                  <th>Timestamp (UTC)</th>
+                  <th>Kind</th>
+                  <th>Actor</th>
+                  <th>Verdict</th>
+                  <th>Mode</th>
+                  <th>Summary</th>
+                </tr>
+              </thead>
+              <tbody id="dec-ledger-tbody"></tbody>
             </table>
           </div>
         </div>
@@ -1535,6 +1632,110 @@ document.addEventListener("keydown", (e) => {
   else if (k === "f") submitReviewDecision("flag");
 });
 
+function renderDecision(dec) {
+  if (!dec) return;
+  const na = dec.next_action || {};
+  const tr = dec.triage || { counts: {}, verdicts: [] };
+  const rel = dec.release || { verdict: "PENDING", rationale: "—" };
+  const tc = tr.counts || {};
+  const pol = dec.policy || {};
+
+  document.getElementById("cnt-decision").textContent = na.risk === "high" ? "HI" : (na.action_id ? na.action_id.slice(0, 4) : "OK");
+  document.getElementById("dec-policy-meta").textContent = `policy v${dec.policy_version || "—"} · sha256=${String(dec.policy_sha256 || "").slice(0, 12)} · train_pool only`;
+
+  const noticeClass = na.risk === "high" ? "notice warn" : "notice";
+  document.getElementById("dec-next-notice").innerHTML = `<div class="${noticeClass}"><span><strong>NEXT ACTION:</strong> ${esc(na.action_id || "—")} — ${esc(na.title || "")}</span><span class="tag ${na.risk === "high" ? "tag-err" : (na.risk === "medium" ? "tag-warn" : "tag-ok")}">${esc((na.risk || "low").toUpperCase())}</span></div>`;
+
+  document.getElementById("dec-telemetry").innerHTML = `
+    <div class="tele-cell"><div class="tele-label">Auto-Approve (VLM)</div><div class="tele-val accent">${fmtNum(tc.auto_approve || 0)}</div><div class="tele-sub">Verified low-risk</div></div>
+    <div class="tele-cell"><div class="tele-label">Defer Stage-1</div><div class="tele-val">${fmtNum(tc.defer_stage1_only || 0)}</div><div class="tele-sub">Not VLM-gated</div></div>
+    <div class="tele-cell"><div class="tele-label">Escalate Human</div><div class="tele-val">${fmtNum(tc.escalate_human || 0)}</div><div class="tele-sub">Rare/QC/disagreement</div></div>
+    <div class="tele-cell"><div class="tele-label">Auto-Reject</div><div class="tele-val">${fmtNum(tc.auto_reject || 0)}</div><div class="tele-sub">Corrupt 2D label only</div></div>
+  `;
+
+  document.getElementById("dec-action-title").textContent = `${na.action_id || "—"} — ${na.title || "—"}`;
+  document.getElementById("dec-action-rationale").textContent = na.rationale || "—";
+  document.getElementById("dec-action-blockers").textContent = (na.blockers && na.blockers.length) ? `Blockers: ${na.blockers.join(", ")}` : "Blockers: none";
+  const riskTag = document.getElementById("dec-action-risk");
+  riskTag.textContent = `risk: ${na.risk || "low"} · conf: ${fmtDec(na.confidence, 2)}`;
+  riskTag.className = "tag " + (na.risk === "high" ? "tag-err" : (na.risk === "medium" ? "tag-warn" : "tag-ok"));
+  document.getElementById("dec-action-cmd").textContent = na.recommended_command || "—";
+
+  const verdicts = tr.verdicts || [];
+  document.getElementById("dec-triage-tbody").innerHTML = verdicts.map(v => {
+    const cls = v.action === "auto_approve" ? "tag-ok" : (v.action === "auto_reject" ? "tag-err" : (v.action === "escalate_human" ? "tag-warn" : ""));
+    return `<tr>
+      <td class="mono">${esc(v.seq_id)}/${String(v.frame_id).padStart(6, "0")}</td>
+      <td><span class="tag ${cls}">${esc(v.action)}</span></td>
+      <td class="mono">${esc(v.vlm_status || "not_gated")}</td>
+      <td class="num">${fmtDec(v.effective_score, 3)}</td>
+      <td class="num">${fmtDec(v.confidence, 2)}</td>
+      <td class="mono wrap">${esc((v.rules_triggered || []).join(", "))}</td>
+      <td class="wrap">${esc(v.rationale)}</td>
+    </tr>`;
+  }).join("") || `<tr><td colspan="7" class="empty-state">No unreviewed train_pool candidates (skipped human=${tc.skipped_human_reviewed || 0}, policy=${tc.skipped_policy_reviewed || 0}).</td></tr>`;
+
+  const relTag = document.getElementById("dec-release-tag");
+  relTag.textContent = rel.verdict || "PENDING";
+  relTag.className = "tag " + (rel.verdict === "PROMOTE" ? "tag-ok" : (rel.verdict === "ROLLBACK" ? "tag-err" : (rel.verdict === "HOLD_FOR_REVIEW" ? "tag-warn" : "")));
+
+  const rg = pol.release_gate || {};
+  const tp = pol.triage || {};
+  const budgets = rg.onnx_p95_budgets_ms || {};
+  document.getElementById("dec-guardrails-tbody").innerHTML = `
+    <tr><td class="mono">release_verdict</td><td class="num mono">${esc(rel.verdict || "PENDING")}</td><td class="mono">${esc(rel.rationale || "—")}</td></tr>
+    <tr><td class="mono">max_easy_map_drop</td><td class="num">${fmtDec(dec.max_easy_map_drop, 4)}</td><td class="mono">configs/active_learning.yaml</td></tr>
+    <tr><td class="mono">max_per_class_map_drop</td><td class="num">${fmtDec(rg.max_per_class_map_drop, 4)}</td><td class="mono">configs/decision_policy.yaml</td></tr>
+    <tr><td class="mono">min_gain_metric (${esc(rg.min_gain_metric || "hard")})</td><td class="num">${fmtDec(rg.min_hard_or_overall_gain, 4)}</td><td class="mono">configs/decision_policy.yaml</td></tr>
+    <tr><td class="mono">vlm_gate_top_fraction</td><td class="num">${fmtDec(dec.vlm_gate_top_fraction, 2)}</td><td class="mono">configs/active_learning.yaml</td></tr>
+    <tr><td class="mono">max_auto_apply_per_run</td><td class="num">${fmtNum(tp.max_auto_apply_per_run || 100)}</td><td class="mono">configs/decision_policy.yaml</td></tr>
+    <tr><td class="mono">onnx_p95_budgets_ms</td><td class="num mono">def=${budgets.default ?? "—"} / gpu=${budgets.gpu_640 ?? "—"} / cpu=${budgets.cpu_640 ?? "—"}</td><td class="mono">configs/decision_policy.yaml</td></tr>
+  `;
+
+  const ledger = dec.ledger || [];
+  document.getElementById("dec-ledger-count").textContent = `${ledger.length} records`;
+  document.getElementById("dec-ledger-tbody").innerHTML = ledger.map(r => `<tr>
+    <td class="mono">${esc(String(r.timestamp_utc || "").slice(0, 19).replace("T", " "))}</td>
+    <td class="mono">${esc(r.kind)}</td>
+    <td class="mono">${esc(r.actor)}</td>
+    <td class="mono"><strong>${esc(r.verdict)}</strong></td>
+    <td class="mono">${r.dry_run ? "dry-run" : "apply"}</td>
+    <td class="wrap">${esc(r.summary)}</td>
+  </tr>`).join("") || `<tr><td colspan="6" class="empty-state">No decision ledger entries recorded yet (dry-run stays read-only).</td></tr>`;
+}
+
+async function loadDecisionState() {
+  const res = await fetch(`/api/decision/state?round_id=${encodeURIComponent(REVIEW_ROUND)}`);
+  if (res.ok) renderDecision(await res.json());
+}
+
+async function runDecisionTriage(apply) {
+  const csrfMeta = document.querySelector('meta[name="autoloop-csrf"]');
+  const csrfToken = csrfMeta ? csrfMeta.getAttribute("content") : "";
+  const res = await fetch("/api/decision/triage", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-AutoLoop-Token": csrfToken },
+    body: JSON.stringify({ round_id: REVIEW_ROUND, apply }),
+  });
+  if (res.ok) {
+    const out = await res.json();
+    renderDecision(out.state);
+    if (apply) await loadReviewQueue();
+  }
+}
+
+document.getElementById("dec-dryrun-btn").addEventListener("click", () => runDecisionTriage(false));
+document.getElementById("dec-apply-btn").addEventListener("click", () => runDecisionTriage(true));
+document.getElementById("dec-copy-cmd-btn").addEventListener("click", async () => {
+  const txt = document.getElementById("dec-action-cmd").textContent.trim();
+  if (txt && txt !== "—" && navigator.clipboard) {
+    await navigator.clipboard.writeText(txt);
+    const btn = document.getElementById("dec-copy-cmd-btn");
+    btn.textContent = "Copied";
+    setTimeout(() => { btn.textContent = "Copy"; }, 1200);
+  }
+});
+
 async function refreshState() {
   const res = await fetch("/api/state");
   STATE = await res.json();
@@ -1545,6 +1746,7 @@ async function refreshState() {
   renderRuns(STATE);
   renderEval(STATE);
   await loadReviewQueue();
+  await loadDecisionState();
 }
 document.getElementById("refresh-btn").addEventListener("click", refreshState);
 refreshState();

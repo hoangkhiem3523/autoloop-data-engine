@@ -20,8 +20,14 @@ class_map:
 ignore_classes:
   - "DontCare"
   - "Misc"
+  - "Person"
   - "Tram"
   - "Truck"
+
+# Eval-time ignore mapping for slice_eval.py (ADR-007: avoids penalizing valid detections as FPs)
+ignore_eval_map:
+  DontCare: "*"
+  Person: "pedestrian"
 
 # Strictly disjoint sequence-level split across all 21 KITTI Tracking training sequences (0000-0020)
 sequence_split:
@@ -74,6 +80,8 @@ geometry:
   max_depth_m: 80.0
   min_lidar_pts_in_2d_box: 3
   max_depth_iqr_m: 6.0
+  # Centered core crop ratio for depth IQR (ADR-008); full box is always used for is_empty.
+  depth_core_crop_ratio: 0.50
 
 qc:
   min_box_width_px: 4.0

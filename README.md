@@ -116,14 +116,17 @@ autoloop-data-engine/
 │   ├── logging_utils.py          # JsonlFormatter + RunContext + RunManifest
 │   ├── core/                     # schemas.py, geometry.py, splits.py
 │   ├── data/                     # kitti_tracking.py, download_kitti.py, eda.py, yolo_export.py, round_builder.py, nuscenes_adapter.py, sea_motorbike.py
-│   ├── eval/                     # slice_eval.py (AP50 + regression gate), onnx_bench.py
+│   ├── decision/                 # Autonomous Decision Engine (triage, next-action, release gate, audit ledger)
+│   ├── eval/                     # slice_eval.py (AP50 + ignore masking + regression gate), onnx_bench.py
 │   ├── mining/                   # stage1_filter.py, vlm_critic.py, acquisition.py
 │   ├── offboard/                 # track4d.py (OxTS world-frame RTS + Track-Local Multi-Sweep)
 │   ├── qc/                       # rules.py (deterministic geometry & temporal QC rules)
 │   ├── review/                   # store.py (append-only JSONL review ledger + frame bundles)
-│   ├── ui/                       # server.py + dashboard.html (Control Tower views 01-07)
+│   ├── ui/                       # server.py + dashboard.html (Control Tower views 01-08)
 │   └── models/                   # base.py (swappable 2D, 3D, VLM adapter interfaces)
-├── tests/                        # Pytest suite (geometry, splits, QC, mining, review, eval, 4D, nuScenes/SEA, red-team regressions)
+├── .agents/skills/autoloop-decider/  # Persistent workspace decision skill & charter
+├── AGENTS.md                     # Repository-level governance rules
+├── tests/                        # Pytest suite (geometry, splits, QC, mining, review, eval, 4D, nuScenes/SEA, decision agent, red-team)
 ├── training/colab/               # Cloud GPU smoke test, YOLO11s seed, VLM critic & ONNX export runners
 ├── CHANGELOG.md                  # Keep a Changelog 1.1.0 release history
 ├── CONTRIBUTING.md               # Branching, Conventional Commits, PR & release checklist

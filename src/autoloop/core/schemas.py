@@ -63,6 +63,17 @@ class Box2D:
             return 0.0
         return inter / union
 
+    def ioa(self, other: Box2D) -> float:
+        """Intersection over self's area (used for KITTI DontCare crowd ignore checks)."""
+        if self.area <= 0.0:
+            return 0.0
+        ix1 = max(self.x1, other.x1)
+        iy1 = max(self.y1, other.y1)
+        ix2 = min(self.x2, other.x2)
+        iy2 = min(self.y2, other.y2)
+        inter = max(0.0, ix2 - ix1) * max(0.0, iy2 - iy1)
+        return inter / self.area
+
 
 @dataclass(frozen=True)
 class Box3D:
@@ -125,6 +136,8 @@ class DepthConsistency:
     iqr_depth_m: float | None
     is_empty: bool
     is_noisy: bool
+    core_used: bool = False
+    core_num_points: int = 0
 
 
 @dataclass(frozen=True)

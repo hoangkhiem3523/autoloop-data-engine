@@ -57,20 +57,26 @@ def compute_ap50(
     preds_by_key: dict[tuple[str, int], list[tuple[float, Box2D]]],
     iou_threshold: float = 0.5,
     ignore_by_key: dict[tuple[str, int], list[Box2D]] | None = None,
+    ioa_ignore_by_key: dict[tuple[str, int], list[Box2D]] | None = None,
 ) -> dict[str, float | int]:
     """Compute exact greedy-matched AP@IoU, precision, recall, and F1.
 
-    Predictions matching a box in ``ignore_by_key`` (e.g., valid non-slice objects on shared
-    frames) are skipped as neither TP nor FP so slice evaluations remain unbiased.
+    Predictions matching ``ignore_by_key`` (IoU >= threshold, e.g., Person/non-slice GT) OR
+    ``ioa_ignore_by_key`` (IoA >= threshold, e.g., KITTI DontCare crowd regions) are skipped
+    as neither TP nor FP.
     """
     gt_count = sum(len(boxes) for boxes in gt_by_key.values())
     if gt_count == 0:
         fp_total = 0
         for key, items in preds_by_key.items():
             ig_boxes = (ignore_by_key or {}).get(key, [])
+            dc_boxes = (ioa_ignore_by_key or {}).get(key, [])
             for _, pbox in items:
-                if not any(pbox.iou(ib) >= iou_threshold for ib in ig_boxes):
-                    fp_total += 1
+                if any(pbox.iou(ib) >= iou_threshold for ib in ig_boxes):
+                    continue
+                if any(pbox.ioa(db) >= iou_threshold for db in dc_boxes):
+                    continue
+                fp_total += 1
         return {
             "ap50": 0.0,
             "precision": 0.0,
@@ -111,8 +117,10 @@ def compute_ap50(
             fp_flags.append(0)
         else:
             ig_boxes = (ignore_by_key or {}).get(key, [])
+            dc_boxes = (ioa_ignore_by_key or {}).get(key, [])
             if any(pbox.iou(ib) >= iou_threshold for ib in ig_boxes):
-                # Valid detection belonging to an ignored / non-slice object -> skip
+                continue
+            if any(pbox.ioa(db) >= iou_threshold for db in dc_boxes):
                 continue
             tp_flags.append(0)
             fp_flags.append(1)
@@ -162,12 +170,44 @@ def _obj_matches_slice(obj: TrackObject, slice_name: str, dataset_cfg: DatasetCo
     return False
 
 
+def _parse_eval_ignore_boxes(
+    label_path: Path,
+    ignore_eval_map: dict[str, str],
+) -> dict[int, list[tuple[str, Box2D]]]:
+    """Extract eval-time ignore regions (e.g. DontCare->'*', Person->'pedestrian') (ADR-007)."""
+    if not ignore_eval_map:
+        return {}
+    out: dict[int, list[tuple[str, Box2D]]] = {}
+    for line in label_path.read_text(encoding="utf-8").splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        parts = stripped.split()
+        if len(parts) < 10:
+            continue
+        raw_type = parts[2]
+        target = ignore_eval_map.get(raw_type)
+        if target is None:
+            continue
+        fid = int(parts[0])
+        box = Box2D(
+            x1=float(parts[6]),
+            y1=float(parts[7]),
+            x2=float(parts[8]),
+            y2=float(parts[9]),
+        )
+        if box.is_valid:
+            out.setdefault(fid, []).append((target, box))
+    return out
+
+
 def _eval_subset(
     gt_objs_by_key: dict[tuple[str, int], list[TrackObject]],
     predictions: dict[tuple[str, int], list[Detection2D]],
     classes: list[str],
     iou_threshold: float,
     ignore_objs_by_key: dict[tuple[str, int], list[TrackObject]] | None = None,
+    raw_ignore_by_key: dict[tuple[str, int], list[tuple[str, Box2D]]] | None = None,
 ) -> dict[str, Any]:
     per_class: dict[str, dict[str, float | int]] = {}
     valid_aps: list[float] = []
@@ -181,11 +221,19 @@ def _eval_subset(
             if boxes:
                 gt_cls[key] = boxes
         ig_cls: dict[tuple[str, int], list[Box2D]] = {}
+        dc_cls: dict[tuple[str, int], list[Box2D]] = {}
         if ignore_objs_by_key is not None:
             for key, objs in ignore_objs_by_key.items():
                 boxes = [o.box2d for o in objs if o.canonical_class == cls_name]
                 if boxes:
-                    ig_cls[key] = boxes
+                    ig_cls.setdefault(key, []).extend(boxes)
+        if raw_ignore_by_key is not None:
+            for key, entries in raw_ignore_by_key.items():
+                for tgt, b in entries:
+                    if tgt == "*":
+                        dc_cls.setdefault(key, []).append(b)
+                    elif tgt == cls_name:
+                        ig_cls.setdefault(key, []).append(b)
         pred_cls: dict[tuple[str, int], list[tuple[float, Box2D]]] = {}
         for key, dets in predictions.items():
             items = [(d.score, d.box2d) for d in dets if d.canonical_class == cls_name]
@@ -193,7 +241,11 @@ def _eval_subset(
                 pred_cls[key] = items
 
         metrics = compute_ap50(
-            gt_cls, pred_cls, iou_threshold=iou_threshold, ignore_by_key=ig_cls or None
+            gt_cls,
+            pred_cls,
+            iou_threshold=iou_threshold,
+            ignore_by_key=ig_cls or None,
+            ioa_ignore_by_key=dc_cls or None,
         )
         per_class[cls_name] = metrics
         if int(metrics["gt_count"]) > 0:
@@ -217,6 +269,7 @@ def evaluate_predictions_by_slice(
     dataset_cfg: DatasetConfig,
     split: Literal["val", "golden_test"] = "golden_test",
     iou_threshold: float = 0.5,
+    dataset_config_sha256: str | None = None,
 ) -> dict[str, Any]:
     """Evaluate 2D predictions overall and across KITTI difficulty/operational slices."""
     seqs = (
@@ -228,6 +281,7 @@ def evaluate_predictions_by_slice(
     ignore_set = set(dataset_cfg.ignore_classes)
 
     gt_all: dict[tuple[str, int], list[TrackObject]] = {}
+    raw_ignore_all: dict[tuple[str, int], list[tuple[str, Box2D]]] = {}
     used_seqs: list[str] = []
     for seq_id in sorted(seqs):
         lbl_path = label_dir / f"{seq_id}.txt"
@@ -237,11 +291,20 @@ def evaluate_predictions_by_slice(
         frames, _ = parse_kitti_tracking_labels(lbl_path, dataset_cfg.class_map, ignore_set)
         for fid, objs in frames.items():
             gt_all[(seq_id, fid)] = objs
+        seq_raw_ig = _parse_eval_ignore_boxes(lbl_path, dataset_cfg.ignore_eval_map)
+        for fid, entries in seq_raw_ig.items():
+            raw_ignore_all[(seq_id, fid)] = entries
 
     # Strictly exclude out-of-split predictions before computing overall mAP50 (RT-13)
     used_seq_set = set(used_seqs)
     split_preds = {k: v for k, v in predictions.items() if k[0] in used_seq_set}
-    overall = _eval_subset(gt_all, split_preds, dataset_cfg.canonical_classes, iou_threshold)
+    overall = _eval_subset(
+        gt_all,
+        split_preds,
+        dataset_cfg.canonical_classes,
+        iou_threshold,
+        raw_ignore_by_key=raw_ignore_all or None,
+    )
 
     slices: dict[str, Any] = {}
     for slice_name in _SLICE_NAMES:
@@ -255,21 +318,26 @@ def evaluate_predictions_by_slice(
                 if out_slice:
                     ig_slice[key] = out_slice
         slice_preds = {k: v for k, v in split_preds.items() if k in gt_slice}
+        slice_raw_ig = {k: v for k, v in raw_ignore_all.items() if k in gt_slice}
         slices[slice_name] = _eval_subset(
             gt_slice,
             slice_preds,
             dataset_cfg.canonical_classes,
             iou_threshold,
             ignore_objs_by_key=ig_slice,
+            raw_ignore_by_key=slice_raw_ig or None,
         )
 
-    return {
+    result: dict[str, Any] = {
         "split": split,
         "sequences": used_seqs,
         "iou_threshold": iou_threshold,
         "overall": overall,
         "slices": slices,
     }
+    if dataset_config_sha256:
+        result["dataset_config_sha256"] = dataset_config_sha256
+    return result
 
 
 def check_regression_gate(
@@ -299,6 +367,31 @@ def check_regression_gate(
                 f"FAIL: iou_threshold mismatch ({baseline_report.get('iou_threshold')} != "
                 f"{candidate_report.get('iou_threshold')})"
             ),
+        }
+
+    if (
+        "sequences" in baseline_report
+        and "sequences" in candidate_report
+        and sorted(baseline_report["sequences"]) != sorted(candidate_report["sequences"])
+    ):
+        return {
+            "passed": False,
+            "max_easy_map_drop": max_easy_map_drop,
+            "easy_delta": 0.0,
+            "deltas": {},
+            "reason": "FAIL: sequences mismatch between baseline and candidate reports",
+        }
+    if (
+        baseline_report.get("dataset_config_sha256")
+        and candidate_report.get("dataset_config_sha256")
+        and baseline_report["dataset_config_sha256"] != candidate_report["dataset_config_sha256"]
+    ):
+        return {
+            "passed": False,
+            "max_easy_map_drop": max_easy_map_drop,
+            "easy_delta": 0.0,
+            "deltas": {},
+            "reason": "FAIL: dataset_config_sha256 mismatch between reports",
         }
 
     base_easy = baseline_report.get("slices", {}).get("easy", {})

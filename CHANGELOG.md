@@ -50,8 +50,19 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
   dataset directory auditor.
 - **Chinese AD SOTA Research & Red-Team Audit:** Added
   `docs/research/chinese_sota_and_sea_data.md` (Huawei ADS, Li Auto DriveVLM, Horizon Sparse4D,
-  UniAD/SparseDrive, Megvii CBGS), `docs/logs/red_team_audit.md` (`RT-01`..`RT-25`), and
-  `tests/test_red_team_fixes.py`.
+  UniAD/SparseDrive, Megvii CBGS), `docs/logs/red_team_audit.md` (`RT-01`..`RT-25`, `R2-01`..`R2-15`),
+  and `tests/test_red_team_fixes.py`.
+- **Dual-Layer Autonomous Decision Agent (`ADR-007`..`ADR-010`):**
+  - Persistent Antigravity workspace skill `.agents/skills/autoloop-decider/SKILL.md` (with
+    `references/decision_charter.md`) and `AGENTS.md` governance rules.
+  - Deterministic, fail-closed in-repo Decision Engine `src/autoloop/decision/`
+    (`models.py`, `ledger.py`, `engine.py`), `configs/decision_policy.yaml`, CLI
+    `autoloop decide`, Control Tower View `08 Decision Agent` (`/api/decision/state`,
+    `/api/decision/triage`), and `tests/test_decision_agent.py`.
+  - Real-data calibration: explicit `"Person"` ignore + eval-time `DontCare` IoA / `Person` IoU
+    ignore masking (`ADR-007`), `depth_core_crop_ratio: 0.50` cutting real KITTI `QC_DEPTH_NOISY`
+    from `20,007` to `6,113` (`-69.4%`, `ADR-008`), and automated class-share skew warnings in
+    `eda.py` (`ADR-010`).
 
 ### Changed
 - **Industrial Technical Light UI Redesign:** Added `DESIGN.md` (drafting-paper `#FAFAFA`, carbon

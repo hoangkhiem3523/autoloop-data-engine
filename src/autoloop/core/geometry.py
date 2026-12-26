@@ -253,8 +253,16 @@ def compute_lidar_depth_consistency_from_uv(
     max_depth_m: float = 80.0,
     min_pts: int = 3,
     max_iqr_m: float = 6.0,
+    core_crop_ratio: float = 1.0,
 ) -> DepthConsistency:
-    """Evaluate LiDAR point count and depth spread (IQR) from pre-projected (uv, depth_z)."""
+    """Evaluate LiDAR point count and depth spread (IQR) from pre-projected (uv, depth_z).
+
+    ``is_empty`` is always computed on the full 2D box. When ``core_crop_ratio < 1.0``, depth
+    median/IQR are computed inside a centered core box to suppress corner background bleed,
+    falling back cleanly to the full box when the core contains fewer than ``min_pts`` points.
+    """
+    if not (0.0 < core_crop_ratio <= 1.0):
+        raise ValueError(f"core_crop_ratio must be in (0, 1], got {core_crop_ratio}")
     if depth_z.size == 0:
         return DepthConsistency(
             num_points=0,
@@ -272,8 +280,8 @@ def compute_lidar_depth_consistency_from_uv(
         & (uv[:, 1] >= box2d.y1)
         & (uv[:, 1] <= box2d.y2)
     )
-    depths = depth_z[in_box]
-    n_pts = int(depths.size)
+    full_depths = depth_z[in_box]
+    n_pts = int(full_depths.size)
     if n_pts == 0:
         return DepthConsistency(
             num_points=0,
@@ -283,7 +291,28 @@ def compute_lidar_depth_consistency_from_uv(
             is_noisy=False,
         )
 
-    q25, q50, q75 = np.percentile(depths, [25.0, 50.0, 75.0])
+    iqr_depths = full_depths
+    core_used = False
+    core_n = 0
+    if n_pts >= min_pts and core_crop_ratio < 1.0:
+        cx = 0.5 * (box2d.x1 + box2d.x2)
+        cy = 0.5 * (box2d.y1 + box2d.y2)
+        rw = 0.5 * box2d.width * core_crop_ratio
+        rh = 0.5 * box2d.height * core_crop_ratio
+        in_core = (
+            in_box
+            & (uv[:, 0] >= cx - rw)
+            & (uv[:, 0] <= cx + rw)
+            & (uv[:, 1] >= cy - rh)
+            & (uv[:, 1] <= cy + rh)
+        )
+        core_depths = depth_z[in_core]
+        core_n = int(core_depths.size)
+        if core_n >= min_pts:
+            iqr_depths = core_depths
+            core_used = True
+
+    q25, q50, q75 = np.percentile(iqr_depths, [25.0, 50.0, 75.0])
     iqr = float(q75 - q25)
     is_empty = n_pts < min_pts
     is_noisy = (n_pts >= min_pts) and (iqr > max_iqr_m)
@@ -293,6 +322,8 @@ def compute_lidar_depth_consistency_from_uv(
         iqr_depth_m=iqr,
         is_empty=is_empty,
         is_noisy=is_noisy,
+        core_used=core_used,
+        core_num_points=core_n,
     )
 
 
@@ -304,6 +335,7 @@ def compute_lidar_depth_consistency(
     max_depth_m: float = 80.0,
     min_pts: int = 3,
     max_iqr_m: float = 6.0,
+    core_crop_ratio: float = 1.0,
 ) -> DepthConsistency:
     """Evaluate LiDAR point count and depth spread (IQR) projected inside a 2D bounding box."""
     xyz = _ensure_xyz(points_velo)
@@ -316,6 +348,7 @@ def compute_lidar_depth_consistency(
             max_depth_m=max_depth_m,
             min_pts=min_pts,
             max_iqr_m=max_iqr_m,
+            core_crop_ratio=core_crop_ratio,
         )
     # Transform and cull in camera frame (avoids dropping valid near points for any min_depth_m)
     pts_cam = velo_to_cam_rect(xyz, calib)
@@ -329,4 +362,5 @@ def compute_lidar_depth_consistency(
         max_depth_m=max_depth_m,
         min_pts=min_pts,
         max_iqr_m=max_iqr_m,
+        core_crop_ratio=core_crop_ratio,
     )

@@ -33,6 +33,13 @@ from autoloop.data.nuscenes_adapter import download_nuscenes_mini, run_nuscenes_
 from autoloop.data.round_builder import build_active_learning_round
 from autoloop.data.sea_motorbike import SEA_DATASET_CATALOG, probe_hf_dataset_files
 from autoloop.data.yolo_export import export_yolo_dataset
+from autoloop.decision.engine import (
+    build_decision_agent_state,
+    decide_model_release,
+    triage_review_queue,
+)
+from autoloop.decision.ledger import append_decision_record
+from autoloop.decision.models import DecisionRecord
 from autoloop.eval.onnx_bench import benchmark_onnx_model
 from autoloop.eval.slice_eval import (
     check_regression_gate,
@@ -758,7 +765,11 @@ def mine_demo(
                 f"{item['composite_score']:.3f}",
                 f"{item['uncertainty_score']:.3f}",
                 f"{item['lidar_anomaly_score']:.3f}",
-                f"{item['vlm_disagreement_score']:.3f}",
+                (
+                    f"{item['vlm_disagreement_score']:.3f}"
+                    if item["vlm_disagreement_score"] is not None
+                    else "—"
+                ),
                 item["rationale"],
             )
         console.print(table)
@@ -972,6 +983,7 @@ def evaluate(
             dataset_cfg=cfg.dataset,
             split=split,  # type: ignore[arg-type]
             iou_threshold=iou_threshold,
+            dataset_config_sha256=sha_map["dataset"],
         )
         gate: dict | None = None
         if baseline_report is not None and baseline_report.is_file():
@@ -1191,6 +1203,133 @@ def sea_catalog(
     if probe_hf:
         info = probe_hf_dataset_files("thirdeyelabs/indian-road-dataset")
         console.print(f"HuggingFace probe: {info}")
+
+
+@app.command("decide")
+def decide(
+    mode: Annotated[
+        str, typer.Option("--mode", help="all | next-action | triage | release")
+    ] = "all",
+    round_id: Annotated[str, typer.Option("--round-id")] = "round_current",
+    apply: Annotated[
+        bool,
+        typer.Option(
+            "--apply/--dry-run",
+            help="Write bounded auto_approve/auto_reject decisions (never overwrites humans).",
+        ),
+    ] = False,
+    record_ledger: Annotated[
+        bool,
+        typer.Option("--record-ledger", help="Append verdict summary to decision_ledger.jsonl."),
+    ] = False,
+    baseline_report: Annotated[Path | None, typer.Option("--baseline-report")] = None,
+    candidate_report: Annotated[Path | None, typer.Option("--candidate-report")] = None,
+    onnx_bench: Annotated[Path | None, typer.Option("--onnx-bench")] = None,
+    onnx_profile: Annotated[str, typer.Option("--onnx-profile")] = "default",
+    output_path: Annotated[Path, typer.Option("--output")] = Path(
+        "logs/runs/decision_report.json"
+    ),
+    config_dir: Annotated[Path, typer.Option("--config-dir")] = Path("configs"),
+) -> None:
+    """Run deterministic, fail-closed AutoLoop Decision Agent (next-action/triage/release)."""
+    if mode not in ("all", "next-action", "triage", "release"):
+        raise typer.BadParameter("mode must be one of: all, next-action, triage, release")
+    cfg, sha_map = load_project_config(config_dir)
+    policy_sha = sha_map.get("decision_policy", sha_map["bundle_sha256"])
+    with RunContext(
+        command="decide",
+        config_sha256=sha_map,
+        log_dir=cfg.logging.log_dir,
+        manifest_dir=cfg.logging.manifest_dir,
+        level=cfg.logging.level,
+        console_rich=cfg.logging.console_rich,
+        jsonl_enabled=cfg.logging.jsonl_enabled,
+        inputs={"mode": mode, "round_id": round_id, "apply": apply, "onnx_profile": onnx_profile},
+    ) as run:
+        project_root = Path(".").resolve()
+        full_state = build_decision_agent_state(
+            project_root=project_root, config_dir=config_dir, round_id=round_id
+        )
+        payload: dict = {
+            "mode": mode,
+            "policy_version": full_state["policy_version"],
+            "policy_sha256": policy_sha,
+            "dry_run": not apply,
+        }
+
+        if mode in ("all", "next-action"):
+            payload["next_action"] = full_state["next_action"]
+            na = full_state["next_action"]
+            console.print(
+                f"[cyan]NEXT ACTION:[/cyan] {na['action_id']} (risk={na['risk']}) — {na['title']}"
+            )
+            console.print(f"  Rationale: {na['rationale']}")
+            if na["recommended_command"]:
+                console.print(f"  Command:   {na['recommended_command']}")
+
+        if mode in ("all", "triage"):
+            triage_res = (
+                triage_review_queue(
+                    project_root=project_root, config_dir=config_dir, round_id=round_id, apply=True
+                )
+                if apply
+                else full_state["triage"]
+            )
+            payload["triage"] = triage_res
+            tc = triage_res["counts"]
+            console.print(
+                f"[cyan]TRIAGE ({'APPLY' if apply else 'DRY-RUN'}):[/cyan] "
+                f"approve={tc['auto_approve']} defer={tc['defer_stage1_only']} "
+                f"reject={tc['auto_reject']} escalate={tc['escalate_human']} "
+                f"applied={triage_res['applied_count']}"
+            )
+
+        if mode in ("all", "release"):
+            if baseline_report or candidate_report or onnx_bench:
+                def _load_required_dict(p: Path | None, flag: str) -> dict | None:
+                    if p is None:
+                        return None
+                    if not p.is_file():
+                        raise typer.BadParameter(f"{flag} not found: {p}")
+                    data = json.loads(p.read_text(encoding="utf-8"))
+                    if not isinstance(data, dict):
+                        raise typer.BadParameter(f"{flag} must contain a JSON object: {p}")
+                    return data
+
+                base_d = _load_required_dict(baseline_report, "--baseline-report")
+                cand_d = _load_required_dict(candidate_report, "--candidate-report")
+                ob_d = _load_required_dict(onnx_bench, "--onnx-bench")
+                rel = decide_model_release(
+                    base_d, cand_d, ob_d, cfg.decision_policy, cfg.active_learning, onnx_profile
+                ).model_dump()
+            else:
+                rel = full_state["release"]
+            payload["release"] = rel
+            console.print(
+                f"[cyan]RELEASE GATE:[/cyan] {rel['verdict']} (risk={rel['risk']}) — "
+                f"{rel['rationale']}"
+            )
+
+        if record_ledger and mode in ("all", "next-action"):
+            na = payload["next_action"]
+            append_decision_record(
+                project_root / "logs" / "decisions",
+                DecisionRecord(
+                    decision_id=f"next-{run.manifest.run_id}",
+                    kind="next_action",
+                    actor="auto_policy",
+                    verdict=na["action_id"],
+                    summary=na["title"],
+                    policy_sha256=policy_sha,
+                    dry_run=not apply,
+                    details={"risk": na["risk"], "confidence": na["confidence"]},
+                ),
+            )
+
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        output_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        run.record_output("decision_report", str(output_path))
+        run.log_event("decide_completed", mode=mode, apply=apply)
 
 
 @app.command("ui")

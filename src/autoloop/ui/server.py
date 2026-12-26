@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hmac
 import json
 import re
 import secrets
@@ -15,6 +16,12 @@ from urllib.parse import parse_qs, urlparse
 from autoloop import __version__
 from autoloop.config import DatasetConfig, load_project_config
 from autoloop.data.download_kitti import verify_kitti_tracking_layout
+from autoloop.decision.engine import (
+    build_decision_agent_state,
+    decide_next_pipeline_action,
+    triage_review_queue,
+)
+from autoloop.decision.ledger import load_decision_records
 from autoloop.logging_utils import get_git_status
 from autoloop.review.store import (
     ReviewDecision,
@@ -107,6 +114,31 @@ def build_dashboard_payload(
             "total_reviewed": 0,
             "counts": {"approve": 0, "reject": 0, "flag": 0},
         }
+    try:
+        cfg, _ = load_project_config(cfg_dir)
+        next_act = decide_next_pipeline_action(
+            {
+                "dataset_layout": dataset_layout,
+                "eda_summary": eda_summary,
+                "yolo_manifest": yolo_manifest,
+                "mining_queue": mining_queue,
+                "review_summary": review_summary,
+                "eval_report": eval_report,
+            },
+            cfg.decision_policy,
+            al_cfg=cfg.active_learning,
+        )
+        decision_summary = {
+            "action_id": next_act.action_id,
+            "risk": next_act.risk,
+            "ledger_count": len(load_decision_records(project_root / "logs" / "decisions", 50)),
+        }
+    except Exception:
+        decision_summary = {
+            "action_id": "UNKNOWN",
+            "risk": "low",
+            "ledger_count": 0,
+        }
 
     manifest_dir = project_root / "logs" / "manifests"
     recent_runs: list[dict[str, Any]] = []
@@ -136,6 +168,7 @@ def build_dashboard_payload(
         "eval_report": eval_report,
         "onnx_bench": onnx_bench,
         "review_summary": review_summary,
+        "decision_summary": decision_summary,
         "recent_runs": recent_runs,
     }
 
@@ -152,11 +185,10 @@ def _build_review_queue_payload(
     round_id: str = "round_current",
 ) -> dict[str, Any]:
     decisions = load_review_decisions(project_root / "logs" / "reviews", round_id)
-    try:
-        ds_cfg, _ = _load_dataset_cfg(project_root, config_dir)
-        allowed_pool = set(ds_cfg.sequence_split.train_pool)
-    except Exception:
-        allowed_pool = set()
+    ds_cfg, _ = _load_dataset_cfg(project_root, config_dir)
+    allowed_pool = set(ds_cfg.sequence_split.train_pool)
+    if not allowed_pool:
+        raise RuntimeError("train_pool allowlist is empty; failing closed.")
 
     mq = _safe_read_json(project_root / "logs" / "runs" / "mining_queue.json")
     items: list[dict[str, Any]] = []
@@ -166,8 +198,8 @@ def _build_review_queue_payload(
         source = "mining_queue"
         for q in mq["queue"]:
             seq_id = str(q["seq_id"])
-            if allowed_pool and seq_id not in allowed_pool:
-                continue  # strict train_pool allowlist (RT-06)
+            if seq_id not in allowed_pool:
+                continue  # strict train_pool allowlist (RT-06 / R2-02)
             fid = int(q["frame_id"])
             dec = decisions.get((seq_id, fid))
             items.append(
@@ -187,8 +219,8 @@ def _build_review_queue_payload(
             seen: set[tuple[str, int]] = set()
             for flag in eda.get("qc_flags_sample", []):
                 seq_id = str(flag["seq_id"])
-                if allowed_pool and seq_id not in allowed_pool:
-                    continue  # NEVER leak val/golden_test into Review Gate (RT-06)
+                if seq_id not in allowed_pool:
+                    continue  # NEVER leak val/golden_test into Review Gate (RT-06 / R2-02)
                 fid = int(flag["frame_id"])
                 if (seq_id, fid) in seen:
                     continue
@@ -269,7 +301,7 @@ def _make_handler(
 
         def _host_allowed(self) -> bool:
             host = (self.headers.get("Host") or "").strip().lower()
-            return (not host) or (host in allowed_hosts)
+            return bool(host) and (host in allowed_hosts)
 
         def do_GET(self) -> None:  # noqa: N802
             if not self._host_allowed():
@@ -286,6 +318,20 @@ def _make_handler(
 
             if path == "/api/state":
                 self._send_json(build_dashboard_payload(project_root, config_dir))
+                return
+
+            if path == "/api/decision/state":
+                qs = parse_qs(parsed.query)
+                round_id = (qs.get("round_id") or ["round_current"])[0]
+                if not re.match(r"^[A-Za-z0-9_-]{1,64}\Z", round_id):
+                    self._send_json({"error": "Invalid round_id"}, HTTPStatus.BAD_REQUEST)
+                    return
+                try:
+                    payload = build_decision_agent_state(project_root, config_dir, round_id)
+                except ValueError as exc:
+                    self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                    return
+                self._send_json(payload)
                 return
 
             if path == "/api/review/queue":
@@ -332,9 +378,16 @@ def _make_handler(
                     return
                 seq_id, fid = parts[0], int(parts[1])
                 try:
-                    _, ds_root = _load_dataset_cfg(project_root, config_dir)
-                except Exception:
-                    ds_root = project_root / "data" / "kitti_tracking"
+                    ds_cfg, ds_root = _load_dataset_cfg(project_root, config_dir)
+                except Exception as exc:
+                    self._send_json({"error": str(exc)}, HTTPStatus.INTERNAL_SERVER_ERROR)
+                    return
+                if seq_id not in set(ds_cfg.sequence_split.train_pool):
+                    self._send_json(
+                        {"error": "Sequence image is outside train_pool (locked split)"},
+                        HTTPStatus.FORBIDDEN,
+                    )
+                    return
                 img_path = ds_root / "training" / "image_02" / seq_id / f"{fid:06d}.png"
                 if not img_path.is_file():
                     self._send_json({"error": "Image not extracted yet"}, HTTPStatus.NOT_FOUND)
@@ -374,7 +427,8 @@ def _make_handler(
             if origin and origin not in allowed_origins:
                 self._send_json({"error": "Forbidden Origin"}, HTTPStatus.FORBIDDEN)
                 return
-            if self.headers.get("X-AutoLoop-Token") != token:
+            provided_csrf = self.headers.get("X-AutoLoop-Token") or ""
+            if not hmac.compare_digest(provided_csrf, token):
                 self._send_json({"error": "Invalid CSRF token"}, HTTPStatus.FORBIDDEN)
                 return
             ctype = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
@@ -386,7 +440,7 @@ def _make_handler(
                 return
 
             parsed = urlparse(self.path)
-            if parsed.path != "/api/review/decision":
+            if parsed.path not in ("/api/review/decision", "/api/decision/triage"):
                 self._send_json({"error": "Not found"}, HTTPStatus.NOT_FOUND)
                 return
 
@@ -403,8 +457,37 @@ def _make_handler(
                 )
                 return
 
+            if parsed.path == "/api/decision/triage":
+                try:
+                    body = json.loads(self.rfile.read(length).decode("utf-8"))
+                    if not isinstance(body, dict):
+                        raise ValueError("JSON body must be an object")
+                    round_id = str(body.get("round_id", "round_current"))
+                    if not re.match(r"^[A-Za-z0-9_-]{1,64}\Z", round_id):
+                        raise ValueError(f"Invalid round_id: {round_id!r}")
+                    apply_flag = body.get("apply", False)
+                    if not isinstance(apply_flag, bool):
+                        raise ValueError("'apply' must be a boolean")
+                    triage_res = triage_review_queue(
+                        project_root=project_root,
+                        config_dir=config_dir,
+                        round_id=round_id,
+                        apply=apply_flag,
+                    )
+                    state_out = build_decision_agent_state(project_root, config_dir, round_id)
+                except Exception as exc:
+                    self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                    return
+                self._send_json({"ok": True, "triage": triage_res, "state": state_out})
+                return
+
             try:
                 body = json.loads(self.rfile.read(length).decode("utf-8"))
+                if not isinstance(body, dict):
+                    raise ValueError("JSON body must be an object")
+                # Prevent client spoofing of auto_policy actor / policy_sha256 (R2-03)
+                body["actor"] = "human"
+                body["policy_sha256"] = None
                 decision = ReviewDecision.model_validate(body)
                 ds_cfg, _ = _load_dataset_cfg(project_root, config_dir)
                 if decision.seq_id not in set(ds_cfg.sequence_split.train_pool):

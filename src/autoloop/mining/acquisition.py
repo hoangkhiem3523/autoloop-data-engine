@@ -40,12 +40,26 @@ def select_active_learning_batch(
         u = float(rec.get("uncertainty_score", 0.0))
         lidar_s = float(rec.get("lidar_anomaly_score", 0.0))
         fb = vlm_feedback.get((seq_id, frame_id))
-        dis = float(fb.disagreement_score) if fb is not None else 0.0
-        rationale = fb.rationale if fb is not None else (
-            "gated (awaiting VLM)" if rec.get("gated_for_vlm") else "stage1 only (not gated)"
-        )
+        gated = bool(rec.get("gated_for_vlm", False))
+        if fb is not None:
+            vlm_status = "evaluated"
+            dis_score: float | None = round(float(fb.disagreement_score), 4)
+            dis_for_composite = float(fb.disagreement_score)
+            rationale = fb.rationale
+        elif gated:
+            vlm_status = "missing"
+            dis_score = None
+            dis_for_composite = 0.0
+            rationale = "gated (awaiting VLM)"
+        else:
+            vlm_status = "not_gated"
+            dis_score = None
+            dis_for_composite = 0.0
+            rationale = "stage1 only (not gated)"
         composite = round(
-            w.uncertainty * u + w.lidar_depth_anomaly * lidar_s + w.vlm_disagreement * dis,
+            w.uncertainty * u
+            + w.lidar_depth_anomaly * lidar_s
+            + w.vlm_disagreement * dis_for_composite,
             6,
         )
         candidates.append(
@@ -55,8 +69,9 @@ def select_active_learning_batch(
                 "composite_score": composite,
                 "uncertainty_score": round(u, 4),
                 "lidar_anomaly_score": round(lidar_s, 4),
-                "vlm_disagreement_score": round(dis, 4),
-                "gated_for_vlm": bool(rec.get("gated_for_vlm", False)),
+                "vlm_disagreement_score": dis_score,
+                "vlm_status": vlm_status,
+                "gated_for_vlm": gated,
                 "rationale": rationale,
             }
         )

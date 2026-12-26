@@ -6,7 +6,7 @@ import hashlib
 import json
 import math
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import yaml
 from pydantic import BaseModel, Field, model_validator
@@ -49,6 +49,7 @@ class GeometryConfig(BaseModel):
     max_depth_m: float = Field(gt=0.0)
     min_lidar_pts_in_2d_box: int = Field(ge=1)
     max_depth_iqr_m: float = Field(gt=0.0)
+    depth_core_crop_ratio: float = Field(default=1.0, gt=0.0, le=1.0)
 
     @model_validator(mode="after")
     def _validate_depth_range(self) -> GeometryConfig:
@@ -72,6 +73,7 @@ class DatasetConfig(BaseModel):
     canonical_classes: list[str] = Field(min_length=1)
     class_map: dict[str, str]
     ignore_classes: list[str] = Field(default_factory=list)
+    ignore_eval_map: dict[str, str] = Field(default_factory=dict)
     sequence_split: SequenceSplitConfig
     slices: SliceConfig
     geometry: GeometryConfig
@@ -85,6 +87,11 @@ class DatasetConfig(BaseModel):
         unknown = {v for v in self.class_map.values() if v not in allowed}
         if unknown:
             raise ValueError(f"class_map targets not in canonical_classes: {sorted(unknown)}")
+        invalid_ig = {v for v in self.ignore_eval_map.values() if v not in (allowed | {"*"})}
+        if invalid_ig:
+            raise ValueError(
+                f"ignore_eval_map targets must be '*' or canonical class: {sorted(invalid_ig)}"
+            )
         return self
 
 
@@ -132,10 +139,53 @@ class LoggingConfig(BaseModel):
     jsonl_enabled: bool = True
 
 
+class TriagePolicyConfig(BaseModel):
+    auto_approve_max_composite: float = Field(default=0.25, ge=0.0, le=1.0)
+    auto_approve_max_vlm_disagreement: float = Field(default=0.15, ge=0.0, le=1.0)
+    auto_approve_max_lidar_anomaly: float = Field(default=0.15, ge=0.0, le=1.0)
+    auto_approve_require_zero_qc_errors: bool = True
+    auto_reject_on_degenerate_2d: bool = True
+    always_escalate_classes: list[str] = Field(default_factory=lambda: ["cyclist"])
+    conditional_escalate_classes: list[str] = Field(default_factory=lambda: ["pedestrian"])
+    conditional_escalate_min_uncertainty: float = Field(default=0.35, ge=0.0, le=1.0)
+    rare_class_boost: float = Field(default=0.15, ge=0.0, le=1.0)
+    max_auto_apply_per_run: int = Field(default=100, ge=1, le=10000)
+
+
+class ReleaseGatePolicyConfig(BaseModel):
+    min_gain_metric: Literal["overall", "hard", "far", "occluded"] = "hard"
+    min_hard_or_overall_gain: float = Field(default=0.005, ge=0.0, le=1.0)
+    max_per_class_map_drop: float = Field(default=0.030, ge=0.0, le=1.0)
+    onnx_p95_budgets_ms: dict[str, float] = Field(
+        default_factory=lambda: {"default": 25.0, "gpu_640": 15.0, "cpu_640": 120.0}
+    )
+    require_onnx_benchmark: bool = False
+
+    @model_validator(mode="after")
+    def _validate_budgets(self) -> ReleaseGatePolicyConfig:
+        for prof, val in self.onnx_p95_budgets_ms.items():
+            if not (math.isfinite(val) and val > 0.0):
+                raise ValueError(f"onnx_p95_budgets_ms[{prof!r}] must be finite and > 0, got {val}")
+        return self
+
+
+class OrchestratorPolicyConfig(BaseModel):
+    max_qc_noisy_ratio_warning: float = Field(default=0.25, gt=0.0, le=1.0)
+    min_human_reviewed_before_next_round: int = Field(default=1, ge=0)
+
+
+class DecisionPolicyConfig(BaseModel):
+    policy_version: str = Field(default="1.1.0", min_length=1, max_length=32)
+    triage: TriagePolicyConfig = Field(default_factory=TriagePolicyConfig)
+    release_gate: ReleaseGatePolicyConfig = Field(default_factory=ReleaseGatePolicyConfig)
+    orchestrator: OrchestratorPolicyConfig = Field(default_factory=OrchestratorPolicyConfig)
+
+
 class ProjectConfig(BaseModel):
     dataset: DatasetConfig
     active_learning: ActiveLearningConfig
     logging: LoggingConfig
+    decision_policy: DecisionPolicyConfig = Field(default_factory=DecisionPolicyConfig)
 
 
 def compute_file_sha256(path: Path) -> str:
@@ -175,12 +225,21 @@ def load_project_config(config_dir: Path = Path("configs")) -> tuple[ProjectConf
         raw_map[key] = _load_yaml(path)
         sha_map[key] = compute_file_sha256(path)
 
+    policy_path = config_dir / "decision_policy.yaml"
+    if policy_path.is_file():
+        policy_raw = _load_yaml(policy_path)
+        policy_cfg = DecisionPolicyConfig.model_validate(policy_raw)
+        sha_map["decision_policy"] = compute_file_sha256(policy_path)
+    else:
+        policy_cfg = DecisionPolicyConfig()
+
     cfg = ProjectConfig(
         dataset=DatasetConfig.model_validate(raw_map["dataset"]),
         active_learning=ActiveLearningConfig.model_validate(raw_map["active_learning"]),
         logging=LoggingConfig.model_validate(raw_map["logging"]),
+        decision_policy=policy_cfg,
     )
     sha_map["bundle_sha256"] = compute_dict_sha256(
-        {k: sha_map[k] for k in sorted(files)}
+        {k: sha_map[k] for k in sorted(sha_map)}
     )
     return cfg, sha_map

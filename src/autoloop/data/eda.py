@@ -103,6 +103,7 @@ def run_kitti_eda(
             "slice_counts": Counter(),
             "ignored_classes": Counter(),
             "qc_flag_count": 0,
+            "qc_by_rule": Counter(),
         }
         for name in ("train_pool", "val", "golden_test", "unassigned")
     }
@@ -195,6 +196,7 @@ def run_kitti_eda(
         bucket["slice_counts"].update(slice_counts)
         bucket["ignored_classes"].update(ignored)
         bucket["qc_flag_count"] += seq_flag_count
+        bucket["qc_by_rule"].update(qc_summary["by_rule"])
 
     grand_frames = sum(split_totals[k]["total_frames"] for k in split_totals)
     grand_objects = sum(split_totals[k]["total_objects"] for k in split_totals)
@@ -220,6 +222,7 @@ def run_kitti_eda(
             "slice_counts": dict(sorted(b["slice_counts"].items())),
             "ignored_classes": dict(sorted(b["ignored_classes"].items())),
             "qc_flag_count": b["qc_flag_count"],
+            "qc_by_rule": dict(sorted(b["qc_by_rule"].items())),
         }
         if name in ("train_pool", "val", "golden_test"):
             for cls_name, cnt in b["class_counts"].items():
@@ -231,6 +234,35 @@ def run_kitti_eda(
                 balance_warnings.append(
                     f"Split '{name}' has only {frame_share:.1%} of frames (< 5% threshold)."
                 )
+
+    # Class-share skew warnings comparing val/golden_test against train_pool (ADR-010)
+    train_b = split_totals["train_pool"]
+    train_obj_total = train_b["total_objects"]
+    if train_obj_total > 0:
+        for eval_split in ("val", "golden_test"):
+            eb = split_totals[eval_split]
+            eb_total = eb["total_objects"]
+            if eb_total == 0:
+                continue
+            for cls_name in dataset_cfg.canonical_classes:
+                p_train = train_b["class_counts"][cls_name] / train_obj_total
+                p_eval = eb["class_counts"][cls_name] / eb_total
+                if p_eval == 0.0:
+                    continue  # already reported by zero-object check above (R2-15)
+                diff = abs(p_eval - p_train)
+                if p_train == 0.0:
+                    balance_warnings.append(
+                        f"Class-share skew on '{eval_split}' for '{cls_name}': "
+                        f"{p_eval:.1%} vs train_pool 0.0% (absent in train_pool)."
+                    )
+                    continue
+                ratio = p_eval / p_train
+                if diff > 0.15 or ratio > 2.0 or ratio < 0.5:
+                    balance_warnings.append(
+                        f"Class-share skew on '{eval_split}' for '{cls_name}': "
+                        f"{p_eval:.1%} vs train_pool {p_train:.1%} "
+                        f"(Δ={p_eval - p_train:+.1%}, {ratio:.2f}×)."
+                    )
 
     qc_overall = summarize_qc_flags(all_flags)
     return {

@@ -36,6 +36,8 @@ checkpoints/
 # Logs & run manifests (generated locally at runtime)
 logs/runs/
 logs/manifests/
+logs/reviews/
+logs/decisions/
 !logs/.gitkeep
 !notebooks/.gitkeep
 

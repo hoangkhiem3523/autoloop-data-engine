@@ -59,9 +59,17 @@ class ReviewDecision(BaseModel):
     seq_id: str = Field(pattern=r"^\d{4}\z")
     frame_id: int = Field(ge=0)
     decision: Literal["approve", "reject", "flag"]
+    actor: Literal["human", "auto_policy"] = "human"
+    policy_sha256: str | None = Field(default=None, pattern=r"^[0-9a-fA-F]{64}\z")
     notes: str = Field(default="", max_length=2000)
     boxes_override: list[BoxOverrideItem] | None = None
     timestamp_utc: str = Field(default_factory=lambda: datetime.now(tz=UTC).isoformat())
+
+    @model_validator(mode="after")
+    def _validate_policy_provenance(self) -> ReviewDecision:
+        if self.actor == "auto_policy" and not self.policy_sha256:
+            raise ValueError("actor='auto_policy' requires a 64-hex policy_sha256")
+        return self
 
 
 def _safe_ledger_path(reviews_dir: Path, round_id: str) -> Path:

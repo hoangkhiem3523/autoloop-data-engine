@@ -112,6 +112,7 @@ def compute_frame_lidar_anomaly(
             max_depth_m=geom_cfg.max_depth_m,
             min_pts=geom_cfg.min_lidar_pts_in_2d_box,
             max_iqr_m=geom_cfg.max_depth_iqr_m,
+            core_crop_ratio=geom_cfg.depth_core_crop_ratio,
         )
         if stats.is_empty:
             empty_count += 1
