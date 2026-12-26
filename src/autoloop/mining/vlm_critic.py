@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 from typing import Literal
 
@@ -36,7 +37,8 @@ def build_vlm_critic_prompt(canonical_classes: list[str]) -> str:
     return (
         f"Detect all visible road objects belonging to: [{cls_list}]. "
         "Return ONLY a JSON array where each element has keys: "
-        '"label" (string), "bbox_2d" ([x1, y1, x2, y2]), and "confidence" (0.0-1.0). '
+        '"label" (string), "bbox_2d" ([x1, y1, x2, y2] in [0, 1000] normalized coordinates), '
+        'and "confidence" (0.0-1.0). '
         "If none are visible, return []."
     )
 
@@ -48,12 +50,27 @@ def _extract_json_payload(raw_text: str) -> object:
     try:
         return json.loads(candidate)
     except json.JSONDecodeError:
-        # Fallback: extract first [...] array if model added brief preamble/epilogue text.
-        start = candidate.find("[")
-        end = candidate.rfind("]")
-        if start != -1 and end != -1 and end > start:
-            return json.loads(candidate[start : end + 1])
-        raise
+        pass
+
+    # Robust scan via raw_decode so preamble footnotes (e.g. "Note [1]: [...]") do not shadow output
+    decoder = json.JSONDecoder()
+    fallback_obj: object | None = None
+    for idx, ch in enumerate(candidate):
+        if ch not in ("[", "{"):
+            continue
+        try:
+            obj, _ = decoder.raw_decode(candidate, idx)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(obj, list) and (not obj or any(isinstance(el, dict) for el in obj)):
+            return obj
+        if isinstance(obj, dict) and ("detections" in obj or "objects" in obj):
+            return obj
+        if fallback_obj is None and isinstance(obj, (list, dict)):
+            fallback_obj = obj
+    if fallback_obj is not None:
+        return fallback_obj
+    raise json.JSONDecodeError("No valid JSON array or object found", candidate, 0)
 
 
 def _map_label(raw_label: str, allowed: set[str]) -> str | None:
@@ -64,6 +81,16 @@ def _map_label(raw_label: str, allowed: set[str]) -> str | None:
     if mapped and mapped in allowed:
         return mapped
     return None
+
+
+def _safe_confidence(raw_value: object, default: float = 0.8) -> float:
+    try:
+        val = float(raw_value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return default
+    if not math.isfinite(val):
+        return default
+    return min(1.0, max(0.0, val))
 
 
 def parse_vlm_response(
@@ -100,9 +127,10 @@ def parse_vlm_response(
             vals = [float(v) for v in coords]
         except (TypeError, ValueError):
             continue
+        if not all(math.isfinite(v) for v in vals):
+            continue
         max_coord = max(max_coord, max(vals))
-        conf = float(item.get("confidence", item.get("score", 0.8)))
-        conf = min(1.0, max(0.0, conf))
+        conf = _safe_confidence(item.get("confidence", item.get("score", 0.8)))
         raw_entries.append((mapped, conf, vals))
 
     scale_from_1000 = coord_mode == "qwen1000" or (

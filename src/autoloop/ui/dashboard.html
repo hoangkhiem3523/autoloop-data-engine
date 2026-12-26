@@ -648,6 +648,12 @@
       <button data-view="playbook" data-idx="05" data-title="Playbook">
         <span class="nav-idx">05</span><span>Playbook</span><span class="nav-cnt">05</span>
       </button>
+      <button data-view="review" data-idx="06" data-title="Review Gate">
+        <span class="nav-idx">06</span><span>Review Gate</span><span class="nav-cnt" id="cnt-review">0</span>
+      </button>
+      <button data-view="eval" data-idx="07" data-title="Eval &amp; Gate">
+        <span class="nav-idx">07</span><span>Eval &amp; Gate</span><span class="nav-cnt" id="cnt-eval">—</span>
+      </button>
     </nav>
 
     <div class="rail-readiness">
@@ -884,6 +890,100 @@ python training/colab/02_run_vlm_critic.py --stage1-gate stage1_gate.json --imag
           </div>
         </div>
       </section>
+
+      <!-- 06 REVIEW GATE -->
+      <section id="view-review" class="view">
+        <div id="review-notice"></div>
+        <div class="ledger-split" style="grid-template-columns: 280px minmax(0, 1fr);">
+          <div class="ledger-list" id="review-queue-list"></div>
+          <div class="ledger-detail">
+            <div class="ledger-detail-head">
+              <div class="mono" style="font-size:12px;">
+                <strong id="rev-title">Select a frame</strong>
+                <span id="rev-status" class="tag" style="margin-left:8px;">—</span>
+              </div>
+              <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                <button class="btn" id="rev-prev-btn">Prev [A]</button>
+                <button class="btn" id="rev-next-btn">Next [D]</button>
+                <button class="btn" id="rev-lidar-btn">LiDAR: ON [L]</button>
+                <button class="btn" id="rev-box-btn">Boxes: ON [B]</button>
+              </div>
+            </div>
+            <div style="background:#09090B; border-bottom:1px solid var(--rule); padding:8px; display:flex; align-items:center; justify-content:center; min-height:260px;">
+              <canvas id="review-canvas" width="1242" height="375" style="width:100%; height:auto; max-height:420px; display:block; background:#09090B;"></canvas>
+            </div>
+            <div class="ledger-meta" id="rev-meta">Keys: [A]/[D] Prev/Next · [L] LiDAR overlay · [B] 2D boxes · [Enter] Approve · [X] Reject · [F] Flag</div>
+            <div style="padding:12px 14px; background:var(--surface); display:flex; gap:8px; align-items:center; flex-wrap:wrap; border-bottom:1px solid var(--rule);">
+              <button class="btn" id="rev-approve-btn" style="border-color:var(--ok); color:var(--ok);">Approve [Enter]</button>
+              <button class="btn" id="rev-flag-btn" style="border-color:var(--warn); color:var(--warn);">Flag [F]</button>
+              <button class="btn" id="rev-reject-btn" style="border-color:var(--err); color:var(--err);">Reject [X]</button>
+              <input id="rev-notes" type="text" placeholder="Optional reviewer note..." style="flex:1; min-width:180px; font-family:var(--sans); font-size:12px; padding:5px 8px; border:1px solid var(--rule-strong); border-radius:2px; background:var(--paper); color:var(--ink);" />
+            </div>
+            <div style="max-height:200px; overflow:auto;">
+              <table>
+                <thead>
+                  <tr>
+                    <th class="num">Track</th>
+                    <th>Class</th>
+                    <th>Difficulty</th>
+                    <th class="num">Range (m)</th>
+                    <th class="num">Occl</th>
+                    <th class="num">Trunc</th>
+                  </tr>
+                </thead>
+                <tbody id="rev-boxes-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 07 EVAL & GATE -->
+      <section id="view-eval" class="view">
+        <div id="eval-notice"></div>
+        <div class="telemetry-strip" id="eval-telemetry"></div>
+        <div style="margin-top:18px;">
+          <div class="section-bar">
+            <h2>07.1 / Slice Evaluation &amp; Regression Gate</h2>
+            <span class="mono" style="font-size:11px; color:var(--ink-3);" id="eval-split-label">—</span>
+          </div>
+          <div class="sheet">
+            <table>
+              <thead>
+                <tr>
+                  <th>Slice</th>
+                  <th class="num">GT Count</th>
+                  <th class="num">mAP@50</th>
+                  <th class="num">Recall</th>
+                  <th class="num">Δ vs Baseline</th>
+                </tr>
+              </thead>
+              <tbody id="eval-slices-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+        <div style="margin-top:18px;">
+          <div class="section-bar">
+            <h2>07.2 / ONNX Runtime Deployment Benchmark</h2>
+          </div>
+          <div class="sheet">
+            <table>
+              <thead>
+                <tr>
+                  <th>Model</th>
+                  <th>Provider</th>
+                  <th class="num">Size (MB)</th>
+                  <th class="num">Mean (ms)</th>
+                  <th class="num">P50 (ms)</th>
+                  <th class="num">P95 (ms)</th>
+                  <th class="num">FPS</th>
+                </tr>
+              </thead>
+              <tbody id="onnx-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
     </main>
   </div>
 </div>
@@ -964,6 +1064,8 @@ function renderChrome(data) {
   document.getElementById("cnt-qc").textContent = data.eda_summary ? fmtNum(data.eda_summary.totals.qc_flags) : "—";
   document.getElementById("cnt-mining").textContent = data.mining_queue ? fmtNum(data.mining_queue.selected_count) : "0";
   document.getElementById("cnt-runs").textContent = fmtNum((data.recent_runs || []).length);
+  document.getElementById("cnt-review").textContent = fmtNum(data.review_summary ? data.review_summary.total_reviewed : 0);
+  document.getElementById("cnt-eval").textContent = (data.eval_report && data.eval_report.overall) ? fmtDec(data.eval_report.overall.mAP50, 2) : "—";
 }
 
 function renderEDA(data) {
@@ -1193,6 +1295,246 @@ async function loadRunLog(runId) {
   }
 }
 
+let REVIEW_ITEMS = [];
+let REVIEW_INDEX = 0;
+let REVIEW_ROUND = "round_current";
+let REVIEW_BUNDLE = null;
+let REVIEW_IMAGE = null;
+let SHOW_LIDAR = true;
+let SHOW_BOXES = true;
+
+function depthColor(z) {
+  const t = Math.min(1, Math.max(0, (z - 2) / 50));
+  const r = Math.round(15 + 179 * t);
+  const g = Math.round(82 + 90 * (1 - Math.abs(t - 0.5) * 2));
+  const b = Math.round(186 - 140 * t);
+  return `rgb(${r},${g},${b})`;
+}
+
+function classColor(cls) {
+  if (cls === "pedestrian") return "#3B82F6";
+  if (cls === "cyclist") return "#EA580C";
+  return "#E4E4E7";
+}
+
+function drawReviewCanvas() {
+  const canvas = document.getElementById("review-canvas");
+  if (!canvas || !REVIEW_BUNDLE) return;
+  const [w, h] = REVIEW_BUNDLE.image_size || [1242, 375];
+  if (canvas.width !== w || canvas.height !== h) {
+    canvas.width = w;
+    canvas.height = h;
+  }
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = "#09090B";
+  ctx.fillRect(0, 0, w, h);
+
+  if (REVIEW_IMAGE && REVIEW_IMAGE.complete && REVIEW_IMAGE.naturalWidth > 0) {
+    ctx.drawImage(REVIEW_IMAGE, 0, 0, w, h);
+  } else {
+    ctx.strokeStyle = "#27272A";
+    ctx.lineWidth = 1;
+    for (let x = 0; x < w; x += 60) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke(); }
+    for (let y = 0; y < h; y += 60) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke(); }
+    ctx.fillStyle = "#A1A1AA";
+    ctx.font = "14px monospace";
+    ctx.fillText("IMAGE NOT EXTRACTED — SHOWING 2D/LIDAR GEOMETRY OVERLAY", 24, 30);
+  }
+
+  if (SHOW_LIDAR && REVIEW_BUNDLE.lidar_points) {
+    for (const [u, v, z] of REVIEW_BUNDLE.lidar_points) {
+      ctx.fillStyle = depthColor(z);
+      ctx.fillRect(u - 1, v - 1, 2.5, 2.5);
+    }
+  }
+
+  if (SHOW_BOXES && REVIEW_BUNDLE.boxes) {
+    ctx.font = "11px monospace";
+    for (const b of REVIEW_BUNDLE.boxes) {
+      const [x1, y1, x2, y2] = b.box2d;
+      const col = classColor(b.canonical_class);
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 1.6;
+      ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
+      const lbl = `#${b.track_id} ${b.canonical_class} ${b.range_m}m`;
+      ctx.fillStyle = "rgba(9,9,11,0.75)";
+      ctx.fillRect(x1, Math.max(0, y1 - 14), Math.max(60, lbl.length * 6.8 + 6), 14);
+      ctx.fillStyle = col;
+      ctx.fillText(lbl, x1 + 3, Math.max(11, y1 - 3));
+    }
+  }
+}
+
+async function loadReviewQueue() {
+  const res = await fetch(`/api/review/queue?round_id=${encodeURIComponent(REVIEW_ROUND)}`);
+  const data = await res.json();
+  REVIEW_ITEMS = data.items || [];
+  const sum = data.summary || { total_reviewed: 0, counts: { approve: 0, reject: 0, flag: 0 } };
+  document.getElementById("cnt-review").textContent = fmtNum(sum.total_reviewed);
+  document.getElementById("review-notice").innerHTML = `<div class="notice"><span><strong>SOURCE: ${esc(data.source)}</strong> — ${REVIEW_ITEMS.length} frames queued | Reviewed: ${sum.total_reviewed} (approve ${sum.counts.approve} · flag ${sum.counts.flag} · reject ${sum.counts.reject})</span><span class="tag tag-ok">${esc(REVIEW_ROUND)}</span></div>`;
+
+  const list = document.getElementById("review-queue-list");
+  if (!REVIEW_ITEMS.length) {
+    list.innerHTML = `<div class="empty-state">No review items found. Run eda or mine-demo.</div>`;
+    return;
+  }
+  REVIEW_INDEX = Math.min(REVIEW_INDEX, REVIEW_ITEMS.length - 1);
+  list.innerHTML = REVIEW_ITEMS.map((it, i) => {
+    const tagCls = it.decision === "approve" ? "tag-ok" : (it.decision === "reject" ? "tag-err" : (it.decision === "flag" ? "tag-warn" : ""));
+    return `<div class="run-row ${i === REVIEW_INDEX ? "selected" : ""}" data-ridx="${i}">
+      <div class="run-row-top">
+        <span class="mono">${esc(it.seq_id)}/${String(it.frame_id).padStart(6, "0")}</span>
+        <span class="tag ${tagCls}">${esc(it.decision || "pending")}</span>
+      </div>
+      <div class="run-row-id">${esc(it.rationale)}</div>
+    </div>`;
+  }).join("");
+  list.querySelectorAll(".run-row").forEach(el => {
+    el.addEventListener("click", () => selectReviewIndex(Number(el.dataset.ridx)));
+  });
+  await selectReviewIndex(REVIEW_INDEX);
+}
+
+async function selectReviewIndex(idx) {
+  if (!REVIEW_ITEMS.length) return;
+  REVIEW_INDEX = (idx + REVIEW_ITEMS.length) % REVIEW_ITEMS.length;
+  const item = REVIEW_ITEMS[REVIEW_INDEX];
+  document.querySelectorAll("#review-queue-list .run-row").forEach((el, i) => {
+    el.classList.toggle("selected", i === REVIEW_INDEX);
+  });
+  document.getElementById("rev-title").textContent = `${item.seq_id}/${String(item.frame_id).padStart(6, "0")}`;
+  const st = document.getElementById("rev-status");
+  st.textContent = item.decision || "pending";
+  st.className = "tag " + (item.decision === "approve" ? "tag-ok" : (item.decision === "reject" ? "tag-err" : (item.decision === "flag" ? "tag-warn" : "")));
+  document.getElementById("rev-notes").value = item.notes || "";
+
+  const res = await fetch(`/api/review/frame?seq=${encodeURIComponent(item.seq_id)}&frame=${item.frame_id}`);
+  REVIEW_BUNDLE = await res.json();
+  document.getElementById("rev-meta").textContent = `image=${REVIEW_BUNDLE.image_available ? "yes" : "no"} | lidar=${REVIEW_BUNDLE.lidar_available ? REVIEW_BUNDLE.lidar_points.length + " pts" : "no"} | boxes=${REVIEW_BUNDLE.boxes.length} | Keys: [A/D] Nav · [L] LiDAR · [B] Boxes · [Enter/F/X] Decide`;
+
+  document.getElementById("rev-boxes-tbody").innerHTML = (REVIEW_BUNDLE.boxes || []).map(b => `<tr>
+    <td class="num mono">#${b.track_id}</td>
+    <td>${esc(b.canonical_class)}</td>
+    <td class="mono">${esc(b.slice.difficulty)}</td>
+    <td class="num">${fmtDec(b.range_m, 1)}</td>
+    <td class="num">${b.occluded}</td>
+    <td class="num">${fmtDec(b.truncation, 2)}</td>
+  </tr>`).join("") || `<tr><td colspan="6" class="empty-state">No canonical objects on this frame.</td></tr>`;
+
+  if (REVIEW_BUNDLE.image_url) {
+    REVIEW_IMAGE = new Image();
+    REVIEW_IMAGE.onload = drawReviewCanvas;
+    REVIEW_IMAGE.src = REVIEW_BUNDLE.image_url;
+  } else {
+    REVIEW_IMAGE = null;
+    drawReviewCanvas();
+  }
+}
+
+async function submitReviewDecision(decision) {
+  if (!REVIEW_ITEMS.length) return;
+  const item = REVIEW_ITEMS[REVIEW_INDEX];
+  const notes = document.getElementById("rev-notes").value.trim();
+  const csrfMeta = document.querySelector('meta[name="autoloop-csrf"]');
+  const csrfToken = csrfMeta ? csrfMeta.getAttribute("content") : "";
+  const res = await fetch("/api/review/decision", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-AutoLoop-Token": csrfToken },
+    body: JSON.stringify({ round_id: REVIEW_ROUND, seq_id: item.seq_id, frame_id: item.frame_id, decision, notes }),
+  });
+  if (res.ok) {
+    const out = await res.json();
+    item.decision = decision;
+    item.notes = notes;
+    document.getElementById("cnt-review").textContent = fmtNum(out.summary.total_reviewed);
+    const nextIdx = Math.min(REVIEW_ITEMS.length - 1, REVIEW_INDEX + 1);
+    REVIEW_INDEX = nextIdx;
+    await loadReviewQueue();
+  }
+}
+
+function renderEval(data) {
+  const ev = data.eval_report;
+  const ob = data.onnx_bench;
+  const notice = document.getElementById("eval-notice");
+  const tele = document.getElementById("eval-telemetry");
+  const tbody = document.getElementById("eval-slices-tbody");
+  const obBody = document.getElementById("onnx-tbody");
+
+  if (!ev) {
+    notice.innerHTML = `<div class="notice warn">No evaluation report yet. Run <code>uv run autoloop evaluate --predictions preds.json --split golden_test</code> after Colab training.</div>`;
+    tele.innerHTML = "";
+    tbody.innerHTML = `<tr><td colspan="5" class="empty-state">Pending Stage 1 evaluation.</td></tr>`;
+    document.getElementById("eval-split-label").textContent = "pending";
+  } else {
+    const gate = ev.regression_gate;
+    if (gate) {
+      notice.innerHTML = `<div class="notice ${gate.passed ? "" : "warn"}"><span><strong>REGRESSION GATE:</strong> ${esc(gate.reason)}</span><span class="tag ${gate.passed ? "tag-ok" : "tag-err"}">${gate.passed ? "PASS" : "FAIL"}</span></div>`;
+    } else {
+      notice.innerHTML = `<div class="notice"><span>Evaluation loaded for split <strong>${esc(ev.split)}</strong> (IoU=${ev.iou_threshold}). Pass <code>--baseline-report</code> to enable the regression gate.</span></div>`;
+    }
+    document.getElementById("eval-split-label").textContent = `split=${ev.split} · seqs=${(ev.sequences || []).length}`;
+    tele.innerHTML = `
+      <div class="tele-cell"><div class="tele-label">Overall mAP@50</div><div class="tele-val accent">${fmtDec(ev.overall.mAP50, 4)}</div><div class="tele-sub">GT=${fmtNum(ev.overall.gt_count)}</div></div>
+      <div class="tele-cell"><div class="tele-label">Easy mAP@50</div><div class="tele-val">${fmtDec(ev.slices.easy?.mAP50, 4)}</div><div class="tele-sub">Gate anchored</div></div>
+      <div class="tele-cell"><div class="tele-label">Hard mAP@50</div><div class="tele-val">${fmtDec(ev.slices.hard?.mAP50, 4)}</div><div class="tele-sub">Occluded / small</div></div>
+      <div class="tele-cell"><div class="tele-label">Far ≥35m</div><div class="tele-val">${fmtDec(ev.slices.far?.mAP50, 4)}</div><div class="tele-sub">Long range</div></div>
+    `;
+    const deltas = (gate && gate.deltas) || {};
+    const rows = [["overall", ev.overall], ...Object.entries(ev.slices || {})];
+    tbody.innerHTML = rows.map(([name, info]) => {
+      const d = deltas[name];
+      const dTxt = d == null ? "—" : (d >= 0 ? "+" : "") + Number(d).toFixed(4);
+      return `<tr><td class="mono"><strong>${esc(name)}</strong></td><td class="num">${fmtNum(info.gt_count)}</td><td class="num">${fmtDec(info.mAP50, 4)}</td><td class="num">${fmtDec(info.recall, 4)}</td><td class="num mono">${dTxt}</td></tr>`;
+    }).join("");
+  }
+
+  if (!ob) {
+    obBody.innerHTML = `<tr><td colspan="7" class="empty-state">No ONNX benchmark yet. Run <code>uv run autoloop benchmark-onnx --model best.onnx</code> or Colab script 03.</td></tr>`;
+  } else {
+    const variants = ob.variants || [ob];
+    obBody.innerHTML = variants.map(v => `<tr>
+      <td class="mono">${esc(v.precision || v.model_path || "onnx")}</td>
+      <td class="mono">${esc(v.provider || "—")}</td>
+      <td class="num">${fmtDec(v.size_mb, 2)}</td>
+      <td class="num">${fmtDec(v.mean_ms, 2)}</td>
+      <td class="num">${fmtDec(v.p50_ms, 2)}</td>
+      <td class="num">${fmtDec(v.p95_ms, 2)}</td>
+      <td class="num"><strong>${fmtDec(v.fps, 1)}</strong></td>
+    </tr>`).join("");
+  }
+}
+
+document.getElementById("rev-prev-btn").addEventListener("click", () => selectReviewIndex(REVIEW_INDEX - 1));
+document.getElementById("rev-next-btn").addEventListener("click", () => selectReviewIndex(REVIEW_INDEX + 1));
+document.getElementById("rev-lidar-btn").addEventListener("click", () => {
+  SHOW_LIDAR = !SHOW_LIDAR;
+  document.getElementById("rev-lidar-btn").textContent = `LiDAR: ${SHOW_LIDAR ? "ON" : "OFF"} [L]`;
+  drawReviewCanvas();
+});
+document.getElementById("rev-box-btn").addEventListener("click", () => {
+  SHOW_BOXES = !SHOW_BOXES;
+  document.getElementById("rev-box-btn").textContent = `Boxes: ${SHOW_BOXES ? "ON" : "OFF"} [B]`;
+  drawReviewCanvas();
+});
+document.getElementById("rev-approve-btn").addEventListener("click", () => submitReviewDecision("approve"));
+document.getElementById("rev-flag-btn").addEventListener("click", () => submitReviewDecision("flag"));
+document.getElementById("rev-reject-btn").addEventListener("click", () => submitReviewDecision("reject"));
+
+document.addEventListener("keydown", (e) => {
+  const reviewActive = document.getElementById("view-review").classList.contains("active");
+  if (!reviewActive) return;
+  if (e.target && (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA")) return;
+  const k = e.key.toLowerCase();
+  if (k === "a") selectReviewIndex(REVIEW_INDEX - 1);
+  else if (k === "d") selectReviewIndex(REVIEW_INDEX + 1);
+  else if (k === "l") document.getElementById("rev-lidar-btn").click();
+  else if (k === "b") document.getElementById("rev-box-btn").click();
+  else if (e.key === "Enter") submitReviewDecision("approve");
+  else if (k === "x") submitReviewDecision("reject");
+  else if (k === "f") submitReviewDecision("flag");
+});
+
 async function refreshState() {
   const res = await fetch("/api/state");
   STATE = await res.json();
@@ -1201,6 +1543,8 @@ async function refreshState() {
   renderQC(STATE);
   renderMining(STATE);
   renderRuns(STATE);
+  renderEval(STATE);
+  await loadReviewQueue();
 }
 document.getElementById("refresh-btn").addEventListener("click", refreshState);
 refreshState();

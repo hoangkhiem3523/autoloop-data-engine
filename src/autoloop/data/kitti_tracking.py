@@ -17,7 +17,12 @@ def load_velodyne_bin(bin_path: Path) -> np.ndarray:
     """Read a KITTI Velodyne ``.bin`` file as float32 array of shape (N, 4)."""
     if not bin_path.is_file():
         raise FileNotFoundError(f"Velodyne file not found: {bin_path}")
-    return np.fromfile(bin_path, dtype=np.float32).reshape(-1, 4)
+    raw = np.fromfile(bin_path, dtype=np.float32)
+    if raw.size % 4 != 0:
+        raise ValueError(
+            f"Truncated Velodyne .bin ({raw.size} floats, not divisible by 4): {bin_path}"
+        )
+    return raw.reshape(-1, 4)
 
 
 def parse_kitti_tracking_labels(
@@ -43,6 +48,8 @@ def parse_kitti_tracking_labels(
             raise ValueError(f"Expected >=17 columns in {label_path}, got {len(parts)}: {stripped}")
 
         frame_id = int(parts[0])
+        if frame_id < 0:
+            raise ValueError(f"Negative frame_id {frame_id} in {label_path}: {stripped}")
         track_id = int(parts[1])
         raw_type = parts[2]
         if raw_type in ignore_classes or raw_type not in class_map:

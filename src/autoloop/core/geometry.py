@@ -160,23 +160,47 @@ def box3d_to_corners_cam(box: Box3D) -> np.ndarray:
     return corners
 
 
+_CUBOID_EDGES: tuple[tuple[int, int], ...] = (
+    (0, 1), (1, 2), (2, 3), (3, 0),  # bottom face
+    (4, 5), (5, 6), (6, 7), (7, 4),  # top face
+    (0, 4), (1, 5), (2, 6), (3, 7),  # vertical pillars
+)
+
+
 def project_box3d_to_2d(
     box: Box3D,
     calib: Calibration,
     image_size: tuple[int, int],
     min_z_m: float = 0.1,
 ) -> Box2D | None:
-    """Project a KITTI Box3D into a clipped 2D bounding box on cam2.
+    """Project a KITTI Box3D into a clipped 2D bounding box on cam2 with near-plane clipping.
 
-    Returns ``None`` if all corners lie behind ``min_z_m`` or the clipped box is degenerate.
+    Clips all 12 cuboid edges against ``z = min_z_m`` before projection so close/overtaking
+    boxes straddling the camera plane project accurately without corner drop truncation.
     """
     corners_cam = box3d_to_corners_cam(box)
-    uv, depth_z = cam_rect_to_image(corners_cam, calib)
-    in_front = depth_z > min_z_m
-    if not np.any(in_front):
+    clipped_pts: list[np.ndarray] = []
+    for p in corners_cam:
+        if p[2] >= min_z_m:
+            clipped_pts.append(p)
+    for i0, i1 in _CUBOID_EDGES:
+        p0, p1 = corners_cam[i0], corners_cam[i1]
+        in0 = p0[2] >= min_z_m
+        in1 = p1[2] >= min_z_m
+        if in0 != in1:
+            t = (min_z_m - p0[2]) / (p1[2] - p0[2])
+            clipped_pts.append(p0 + t * (p1 - p0))
+
+    if not clipped_pts:
         return None
 
-    pts = uv[in_front]
+    pts_cam = np.vstack(clipped_pts)
+    uv, depth_z = cam_rect_to_image(pts_cam, calib)
+    valid = (depth_z > 1e-6) & np.isfinite(uv[:, 0]) & np.isfinite(uv[:, 1])
+    if not np.any(valid):
+        return None
+
+    pts = uv[valid]
     width, height = image_size
     x1 = float(np.clip(np.min(pts[:, 0]), 0.0, width))
     y1 = float(np.clip(np.min(pts[:, 1]), 0.0, height))
@@ -221,17 +245,16 @@ def points_in_box3d_velo(
     return mask
 
 
-def compute_lidar_depth_consistency(
-    points_velo: np.ndarray,
+def compute_lidar_depth_consistency_from_uv(
+    uv: np.ndarray,
+    depth_z: np.ndarray,
     box2d: Box2D,
-    calib: Calibration,
     min_depth_m: float = 1.0,
     max_depth_m: float = 80.0,
     min_pts: int = 3,
     max_iqr_m: float = 6.0,
 ) -> DepthConsistency:
-    """Evaluate LiDAR point count and depth spread (IQR) projected inside a 2D bounding box."""
-    uv, depth_z = velo_to_image(points_velo, calib)
+    """Evaluate LiDAR point count and depth spread (IQR) from pre-projected (uv, depth_z)."""
     if depth_z.size == 0:
         return DepthConsistency(
             num_points=0,
@@ -270,4 +293,40 @@ def compute_lidar_depth_consistency(
         iqr_depth_m=iqr,
         is_empty=is_empty,
         is_noisy=is_noisy,
+    )
+
+
+def compute_lidar_depth_consistency(
+    points_velo: np.ndarray,
+    box2d: Box2D,
+    calib: Calibration,
+    min_depth_m: float = 1.0,
+    max_depth_m: float = 80.0,
+    min_pts: int = 3,
+    max_iqr_m: float = 6.0,
+) -> DepthConsistency:
+    """Evaluate LiDAR point count and depth spread (IQR) projected inside a 2D bounding box."""
+    xyz = _ensure_xyz(points_velo)
+    if xyz.shape[0] == 0:
+        return compute_lidar_depth_consistency_from_uv(
+            np.empty((0, 2), dtype=np.float64),
+            np.empty((0,), dtype=np.float64),
+            box2d,
+            min_depth_m=min_depth_m,
+            max_depth_m=max_depth_m,
+            min_pts=min_pts,
+            max_iqr_m=max_iqr_m,
+        )
+    # Transform and cull in camera frame (avoids dropping valid near points for any min_depth_m)
+    pts_cam = velo_to_cam_rect(xyz, calib)
+    pts_cam = pts_cam[pts_cam[:, 2] >= max(0.05, min_depth_m * 0.5)]
+    uv, depth_z = cam_rect_to_image(pts_cam, calib)
+    return compute_lidar_depth_consistency_from_uv(
+        uv,
+        depth_z,
+        box2d,
+        min_depth_m=min_depth_m,
+        max_depth_m=max_depth_m,
+        min_pts=min_pts,
+        max_iqr_m=max_iqr_m,
     )

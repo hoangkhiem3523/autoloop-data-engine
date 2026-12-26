@@ -29,7 +29,16 @@ from autoloop.data.kitti_tracking import (
     parse_kitti_tracking_labels,
     tag_object_slices,
 )
+from autoloop.data.nuscenes_adapter import download_nuscenes_mini, run_nuscenes_eda
+from autoloop.data.round_builder import build_active_learning_round
+from autoloop.data.sea_motorbike import SEA_DATASET_CATALOG, probe_hf_dataset_files
 from autoloop.data.yolo_export import export_yolo_dataset
+from autoloop.eval.onnx_bench import benchmark_onnx_model
+from autoloop.eval.slice_eval import (
+    check_regression_gate,
+    evaluate_predictions_by_slice,
+    load_predictions_json,
+)
 from autoloop.logging_utils import RunContext, get_git_status
 from autoloop.mining.acquisition import select_active_learning_batch
 from autoloop.mining.stage1_filter import (
@@ -39,6 +48,7 @@ from autoloop.mining.stage1_filter import (
 )
 from autoloop.mining.vlm_critic import compute_cross_modal_disagreement
 from autoloop.models.base import CriticFeedback, Detection2D
+from autoloop.offboard.track4d import run_offboard_4d_sequence
 from autoloop.qc.rules import run_sequence_qc, summarize_qc_flags
 from autoloop.ui.server import serve_dashboard
 
@@ -860,6 +870,327 @@ def mine(
             f"[green]Mining OK[/green] — gated={stage1_out['gated_count']}/"
             f"{stage1_out['total_frames']} (saved {queue['vlm_savings_pct']}% VLM) -> {output_path}"
         )
+
+
+@app.command("build-round")
+def build_round(
+    prev_manifest: Annotated[Path, typer.Option("--prev-manifest")] = Path(
+        "data/processed/yolo_seed10/export_manifest.json"
+    ),
+    round_id: Annotated[str, typer.Option("--round-id")] = "round_r2_al",
+    target_pool_fraction: Annotated[float, typer.Option("--target-fraction")] = 0.20,
+    strategy: Annotated[str, typer.Option("--strategy", help="al | random")] = "al",
+    mining_queue: Annotated[Path, typer.Option("--mining-queue")] = Path(
+        "logs/runs/mining_queue.json"
+    ),
+    reviews_dir: Annotated[Path, typer.Option("--reviews-dir")] = Path("logs/reviews"),
+    root_dir: Annotated[Path, typer.Option("--root-dir")] = Path("data/kitti_tracking"),
+    output_dir: Annotated[Path, typer.Option("--output-dir")] = Path("data/processed/yolo_r2_al"),
+    labels_only: Annotated[
+        bool,
+        typer.Option("--labels-only/--with-images", help="Export labels/data.yaml only."),
+    ] = True,
+    config_dir: Annotated[Path, typer.Option("--config-dir")] = Path("configs"),
+) -> None:
+    """Build next Active Learning or Random round with replay mix and review overrides."""
+    if strategy not in ("al", "random"):
+        raise typer.BadParameter("strategy must be 'al' or 'random'")
+    cfg, sha_map = load_project_config(config_dir)
+    with RunContext(
+        command="build-round",
+        config_sha256=sha_map,
+        log_dir=cfg.logging.log_dir,
+        manifest_dir=cfg.logging.manifest_dir,
+        level=cfg.logging.level,
+        console_rich=cfg.logging.console_rich,
+        jsonl_enabled=cfg.logging.jsonl_enabled,
+        inputs={
+            "round_id": round_id,
+            "strategy": strategy,
+            "target_pool_fraction": target_pool_fraction,
+            "prev_manifest": str(prev_manifest),
+        },
+    ) as run:
+        manifest = build_active_learning_round(
+            root_dir=root_dir,
+            prev_manifest_path=prev_manifest,
+            output_dir=output_dir,
+            dataset_cfg=cfg.dataset,
+            al_cfg=cfg.active_learning,
+            round_id=round_id,
+            target_pool_fraction=target_pool_fraction,
+            strategy=strategy,  # type: ignore[arg-type]
+            mining_queue_path=mining_queue if strategy == "al" else None,
+            reviews_dir=reviews_dir,
+            labels_only=labels_only,
+        )
+        run.record_output("data_yaml", manifest["data_yaml"])
+        run.record_metric("selection_sha256", manifest["selection_sha256"])
+        run.record_metric("total_train_frames", manifest["total_train_frames"])
+        run.record_metric("newly_added_frames", manifest["newly_added_frames"])
+        run.log_event(
+            "build_round_completed",
+            round_id=round_id,
+            strategy=strategy,
+            total_train_frames=manifest["total_train_frames"],
+        )
+        console.print(
+            f"[green]Round OK[/green] {round_id} ({strategy}) — "
+            f"total={manifest['total_train_frames']} (+{manifest['newly_added_frames']}, "
+            f"rejected={manifest['rejected_count']}) -> {manifest['data_yaml']}"
+        )
+
+
+@app.command("evaluate")
+def evaluate(
+    predictions: Annotated[Path, typer.Option("--predictions", help="Predictions JSON file.")],
+    split: Annotated[str, typer.Option("--split", help="val | golden_test")] = "golden_test",
+    root_dir: Annotated[Path, typer.Option("--root-dir")] = Path("data/kitti_tracking"),
+    baseline_report: Annotated[Path | None, typer.Option("--baseline-report")] = None,
+    output_path: Annotated[Path, typer.Option("--output")] = Path("logs/runs/eval_report.json"),
+    iou_threshold: Annotated[float, typer.Option("--iou-threshold")] = 0.5,
+    config_dir: Annotated[Path, typer.Option("--config-dir")] = Path("configs"),
+) -> None:
+    """Run slice-based AP50 evaluation and optional regression gate check."""
+    if split not in ("val", "golden_test"):
+        raise typer.BadParameter("split must be 'val' or 'golden_test'")
+    cfg, sha_map = load_project_config(config_dir)
+    with RunContext(
+        command="evaluate",
+        config_sha256=sha_map,
+        log_dir=cfg.logging.log_dir,
+        manifest_dir=cfg.logging.manifest_dir,
+        level=cfg.logging.level,
+        console_rich=cfg.logging.console_rich,
+        jsonl_enabled=cfg.logging.jsonl_enabled,
+        inputs={"predictions": str(predictions), "split": split},
+    ) as run:
+        preds = load_predictions_json(predictions)
+        report = evaluate_predictions_by_slice(
+            root_dir=root_dir,
+            predictions=preds,
+            dataset_cfg=cfg.dataset,
+            split=split,  # type: ignore[arg-type]
+            iou_threshold=iou_threshold,
+        )
+        gate: dict | None = None
+        if baseline_report is not None and baseline_report.is_file():
+            base_data = json.loads(baseline_report.read_text(encoding="utf-8"))
+            gate = check_regression_gate(
+                base_data,
+                report,
+                max_easy_map_drop=cfg.active_learning.regression_gate.max_easy_map_drop,
+            )
+            report["regression_gate"] = gate
+
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        output_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
+
+        table = Table(title=f"Slice Evaluation ({split}, IoU={iou_threshold})")
+        table.add_column("Slice", style="cyan")
+        table.add_column("GT Count", justify="right")
+        table.add_column("mAP50", justify="right")
+        table.add_column("Recall", justify="right")
+        table.add_row(
+            "overall",
+            str(report["overall"]["gt_count"]),
+            f"{report['overall']['mAP50']:.4f}",
+            f"{report['overall']['recall']:.4f}",
+        )
+        for sname, sdata in report["slices"].items():
+            table.add_row(
+                sname,
+                str(sdata["gt_count"]),
+                f"{sdata['mAP50']:.4f}",
+                f"{sdata['recall']:.4f}",
+            )
+        console.print(table)
+        if gate is not None:
+            color = "green" if gate["passed"] else "red"
+            console.print(f"[{color}]{gate['reason']}[/{color}]")
+
+        run.record_output("eval_report", str(output_path))
+        run.record_metric("overall_mAP50", report["overall"]["mAP50"])
+        if gate is not None:
+            run.record_metric("gate_passed", gate["passed"])
+        run.log_event("evaluate_completed", overall_mAP50=report["overall"]["mAP50"])
+
+
+@app.command("benchmark-onnx")
+def benchmark_onnx(
+    model: Annotated[Path, typer.Option("--model", help="Path to exported .onnx file.")],
+    imgsz: Annotated[int, typer.Option("--imgsz")] = 640,
+    warmup: Annotated[int, typer.Option("--warmup")] = 5,
+    runs: Annotated[int, typer.Option("--runs")] = 30,
+    provider: Annotated[str, typer.Option("--provider", help="auto | cuda | cpu")] = "auto",
+    output_path: Annotated[Path, typer.Option("--output")] = Path("logs/runs/onnx_bench.json"),
+    config_dir: Annotated[Path, typer.Option("--config-dir")] = Path("configs"),
+) -> None:
+    """Benchmark ONNX detector latency (mean/p50/p95 ms) and throughput (FPS)."""
+    cfg, sha_map = load_project_config(config_dir)
+    with RunContext(
+        command="benchmark-onnx",
+        config_sha256=sha_map,
+        log_dir=cfg.logging.log_dir,
+        manifest_dir=cfg.logging.manifest_dir,
+        level=cfg.logging.level,
+        console_rich=cfg.logging.console_rich,
+        jsonl_enabled=cfg.logging.jsonl_enabled,
+        inputs={"model": str(model), "imgsz": imgsz, "provider": provider},
+    ) as run:
+        result = benchmark_onnx_model(
+            model_path=model, imgsz=imgsz, warmup=warmup, runs=runs, provider=provider
+        )
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        output_path.write_text(json.dumps(result, indent=2), encoding="utf-8")
+        run.record_output("onnx_bench", str(output_path))
+        run.record_metric("fps", result["fps"])
+        run.record_metric("p95_ms", result["p95_ms"])
+        run.log_event("onnx_bench_completed", fps=result["fps"], p95_ms=result["p95_ms"])
+        console.print(
+            f"[green]ONNX Bench OK[/green] ({result['provider']}) — "
+            f"mean={result['mean_ms']}ms p95={result['p95_ms']}ms fps={result['fps']} -> "
+            f"{output_path}"
+        )
+
+
+@app.command("download-nuscenes")
+def download_nuscenes(
+    root_dir: Annotated[Path, typer.Option("--root-dir")] = Path("data/nuscenes_mini"),
+    connections: Annotated[int, typer.Option("--connections", min=1, max=16)] = 8,
+    extract: Annotated[bool, typer.Option("--extract/--no-extract")] = True,
+    dry_run: Annotated[bool, typer.Option("--dry-run/--execute")] = True,
+    config_dir: Annotated[Path, typer.Option("--config-dir")] = Path("configs"),
+) -> None:
+    """Download and safely extract official nuScenes v1.0-mini (~3.88 GB, no login)."""
+    cfg, sha_map = load_project_config(config_dir)
+    with RunContext(
+        command="download-nuscenes",
+        config_sha256=sha_map,
+        log_dir=cfg.logging.log_dir,
+        manifest_dir=cfg.logging.manifest_dir,
+        level=cfg.logging.level,
+        console_rich=cfg.logging.console_rich,
+        jsonl_enabled=cfg.logging.jsonl_enabled,
+        inputs={"root_dir": str(root_dir), "connections": connections, "dry_run": dry_run},
+    ) as run:
+        result = download_nuscenes_mini(
+            root_dir=root_dir, connections=connections, extract=extract, dry_run=dry_run
+        )
+        run.record_metric("status", result["status"])
+        run.record_output("archive_path", result["archive_path"])
+        run.log_event("download_nuscenes_completed", status=result["status"])
+        console.print(f"[green]nuScenes mini[/green]: {result}")
+
+
+@app.command("eda-nuscenes")
+def eda_nuscenes(
+    root_dir: Annotated[Path, typer.Option("--root-dir")] = Path("data/nuscenes_mini"),
+    version: Annotated[str, typer.Option("--version")] = "v1.0-mini",
+    output_path: Annotated[Path, typer.Option("--output")] = Path(
+        "logs/runs/nuscenes_eda_summary.json"
+    ),
+    config_dir: Annotated[Path, typer.Option("--config-dir")] = Path("configs"),
+) -> None:
+    """Run zero-devkit EDA on nuScenes OOD lighting/weather slices and two-wheeler share."""
+    cfg, sha_map = load_project_config(config_dir)
+    with RunContext(
+        command="eda-nuscenes",
+        config_sha256=sha_map,
+        log_dir=cfg.logging.log_dir,
+        manifest_dir=cfg.logging.manifest_dir,
+        level=cfg.logging.level,
+        console_rich=cfg.logging.console_rich,
+        jsonl_enabled=cfg.logging.jsonl_enabled,
+        inputs={"root_dir": str(root_dir), "version": version},
+    ) as run:
+        report = run_nuscenes_eda(root_dir=root_dir, version=version)
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        output_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
+        run.record_output("nuscenes_eda_summary", str(output_path))
+        run.record_metric("totals", report["totals"])
+        run.record_metric("scenes_by_condition", report["scenes_by_condition"])
+        run.log_event("eda_nuscenes_completed", totals=report["totals"])
+        console.print(
+            f"[green]nuScenes EDA OK[/green] — {report['totals']} | "
+            f"conditions={report['scenes_by_condition']} -> {output_path}"
+        )
+
+
+@app.command("offboard-4d")
+def offboard_4d(
+    root_dir: Annotated[Path, typer.Option("--root-dir")] = Path("data/kitti_tracking"),
+    sequences: Annotated[str, typer.Option("--sequences")] = "0000,0001,0013",
+    window_radius: Annotated[int, typer.Option("--window-radius", min=1, max=5)] = 2,
+    max_tracks: Annotated[int | None, typer.Option("--max-tracks")] = None,
+    output_path: Annotated[Path, typer.Option("--output")] = Path(
+        "logs/runs/offboard_4d_summary.json"
+    ),
+    config_dir: Annotated[Path, typer.Option("--config-dir")] = Path("configs"),
+) -> None:
+    """Run 4D Offboard RTS smoothing, static/dynamic split, and Track-Local Multi-Sweep audit."""
+    cfg, sha_map = load_project_config(config_dir)
+    seq_list = [s.strip() for s in sequences.split(",") if s.strip()]
+    with RunContext(
+        command="offboard-4d",
+        config_sha256=sha_map,
+        log_dir=cfg.logging.log_dir,
+        manifest_dir=cfg.logging.manifest_dir,
+        level=cfg.logging.level,
+        console_rich=cfg.logging.console_rich,
+        jsonl_enabled=cfg.logging.jsonl_enabled,
+        inputs={"root_dir": str(root_dir), "sequences": seq_list, "window_radius": window_radius},
+    ) as run:
+        seq_reports = [
+            run_offboard_4d_sequence(
+                root_dir=root_dir,
+                seq_id=s,
+                dataset_cfg=cfg.dataset,
+                window_radius=window_radius,
+                max_tracks=max_tracks,
+            )
+            for s in seq_list
+        ]
+        payload = {"sequences": seq_list, "window_radius": window_radius, "reports": seq_reports}
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        output_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        table = Table(title=f"4D Offboard Auto-Labeling (±{window_radius} sweeps)")
+        table.add_column("Seq", style="cyan")
+        table.add_column("Tracks (S/D)", justify="right")
+        table.add_column("Pos Jitter (before→after)", justify="right")
+        table.add_column("Sparse Rescue", justify="right")
+        table.add_column("Density Gain", justify="right")
+        for r in seq_reports:
+            sm = r["smoothing_summary"]
+            ms = r["multisweep_rescue"]
+            table.add_row(
+                r["seq_id"],
+                f"{r['tracks_processed']} ({r['static_tracks']}/{r['dynamic_tracks']})",
+                f"{sm['mean_pos_jitter_before_m']:.3f} → {sm['mean_pos_jitter_after_m']:.3f} m",
+                f"{ms['rescued_to_ge15pts']}/{ms['sparse_tracks_lt15pts']} "
+                f"({ms['rescue_rate_pct']}%)",
+                f"{ms['mean_density_gain_ratio']:.2f}×",
+            )
+        console.print(table)
+        run.record_output("offboard_4d_summary", str(output_path))
+        run.log_event("offboard_4d_completed", sequences=len(seq_reports))
+
+
+@app.command("sea-catalog")
+def sea_catalog(
+    probe_hf: Annotated[bool, typer.Option("--probe-hf")] = False,
+) -> None:
+    """Display SEA / dense-motorbike dataset catalog and optionally probe HuggingFace API."""
+    table = Table(title="SEA Dense-Motorbike Dataset Catalog")
+    table.add_column("Dataset ID", style="cyan")
+    table.add_column("Source")
+    table.add_column("Domain")
+    for item in SEA_DATASET_CATALOG:
+        table.add_row(item["id"], item["source"], item["domain"])
+    console.print(table)
+    if probe_hf:
+        info = probe_hf_dataset_files("thirdeyelabs/indian-road-dataset")
+        console.print(f"HuggingFace probe: {info}")
 
 
 @app.command("ui")

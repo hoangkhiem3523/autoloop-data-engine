@@ -79,6 +79,8 @@ class DatasetConfig(BaseModel):
 
     @model_validator(mode="after")
     def _validate_class_map_targets(self) -> DatasetConfig:
+        if self.image_size[0] <= 0 or self.image_size[1] <= 0:
+            raise ValueError(f"dataset.image_size must be positive, got {self.image_size}")
         allowed = set(self.canonical_classes)
         unknown = {v for v in self.class_map.values() if v not in allowed}
         if unknown:

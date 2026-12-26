@@ -29,6 +29,25 @@
 
 ---
 
+## Stage 1 Weeks 3–4 · 2026-12-27 (Review Gate, AL Round Builder, Slice Eval & ONNX Bench)
+- **Added:** `src/autoloop/review/store.py`, `src/autoloop/data/round_builder.py`, `src/autoloop/eval/slice_eval.py`, `src/autoloop/eval/onnx_bench.py`, `training/colab/03_export_and_bench_onnx.py`, CLI commands (`build-round`, `evaluate`, `benchmark-onnx`), Control Tower views `06 Review Gate` & `07 Eval & Gate`, and unit tests (`test_review_and_rounds.py`, `test_eval_and_onnx.py`).
+
+---
+
+## Overnight `/goal` Push · 2026-12-27 (Full Data, 4D Offboard, nuScenes, SEA & Red-Team Audit)
+- **Full KITTI Tracking EDA (`full_lidar_and_metadata`):** `21` sequences, `8,008` frames, `44,009` canonical objects (`train_pool`: `13` seqs / `4,554` fr / `56.87%` / `22,076` obj; `val`: `4` seqs / `1,729` fr / `21.59%` / `9,836` obj; `golden_test`: `4` seqs / `1,725` fr / `21.54%` / `12,097` obj), `840` unique tracks, `20,106` QC flags (`QC_DEPTH_NOISY: 20,007`, `QC_PROJ_3D_2D_MISMATCH: 47`, `QC_EMPTY_LIDAR_2D: 34`, `QC_DEGENERATE_2D: 18`), `balance_warnings: []`. Note: `val` is pedestrian-heavy (`6,240` ped) and `Person: 676` remains excluded pending taxonomy review.
+- **YOLO Seed 10% Export (`data/processed/yolo_seed10`):** Refreshed with exact per-sequence PNG dims (`--with-images`), `selection_sha256: 76d68531de9104cf...`.
+- **4D Offboard Auto-Labeling (OxTS ENU world-frame RTS, `±2` sweeps):**
+  - `0000`: `15` tracks (`10` static / `5` dynamic), pos jitter `0.0714 -> 0.0012 m`, sparse rescue `1/1 (100.0%)`, density gain `3.81×`.
+  - `0001`: `95` tracks (`84` static / `11` dynamic), pos jitter `0.0924 -> 0.0009 m`, sparse rescue `29/35 (82.86%)`, density gain `4.74×`.
+  - `0013`: `53` tracks (`25` static / `28` dynamic), pos jitter `0.0633 -> 0.0004 m`, sparse rescue `1/1 (100.0%)`, density gain `3.25×`.
+- **`nuScenes v1.0-mini` Full Download & Zero-Devkit EDA:** `10` scenes (`day: 7`, `night: 2`, `night_after_rain: 1`), `404` samples / `CAM_FRONT` keyframes, `14,688` mapped objects, `two_wheeler_share_pct: 4.86%`, `3,850` ignored objects.
+- **SEA Dense-Motorbike Strategy & Chinese AD SOTA Research:** Documented in [`docs/research/chinese_sota_and_sea_data.md`](../research/chinese_sota_and_sea_data.md); verified public HuggingFace dataset `thirdeyelabs/indian-road-dataset`.
+- **Adversarial Red-Team Audit & Remediation:** Independent `adversarial-critic` flagged `25` findings (`4` CRITICAL, `9` HIGH, `8` MEDIUM, `4` LOW). All `25/25` resolved and logged in [`docs/logs/red_team_audit.md`](red_team_audit.md) with `tests/test_red_team_fixes.py` (`59 passed`).
+- **Graphify Index:** `hoangkhiem3523/autoloop-data-engine` indexed (`427` nodes, `ready`) on pushed `main`.
+
+---
+
 ## Session Log Template
 
 ### YYYY-MM-DD · Week X Day Y

@@ -20,18 +20,18 @@ def select_active_learning_batch(
 
     Raises ``ValueError`` if any record belongs to ``val`` or ``golden_test``.
     """
-    forbidden = set(dataset_cfg.sequence_split.val) | set(dataset_cfg.sequence_split.golden_test)
+    allowed_pool = set(dataset_cfg.sequence_split.train_pool)
     excluded = already_selected or set()
     w = al_cfg.scoring_weights
     min_stride = al_cfg.temporal_min_stride_frames
 
     candidates: list[dict[str, Any]] = []
     for rec in stage1_output.get("records", []):
-        seq_id = str(rec["seq_id"])
+        seq_id = str(rec["seq_id"]).strip()
         frame_id = int(rec["frame_id"])
-        if seq_id in forbidden:
+        if seq_id not in allowed_pool:
             raise ValueError(
-                f"DATA LEAKAGE BLOCKED: sequence '{seq_id}' belongs to val/golden_test "
+                f"DATA LEAKAGE BLOCKED: sequence '{seq_id}' is not in train_pool "
                 "and cannot enter Active Learning acquisition."
             )
         if (seq_id, frame_id) in excluded:
@@ -66,6 +66,9 @@ def select_active_learning_batch(
     chosen: list[dict[str, Any]] = []
     leftover: list[dict[str, Any]] = []
     chosen_by_seq: dict[str, list[int]] = {}
+    # Seed stride spacing from already_selected so Round 2+ avoids adjacent frames (RT-14)
+    for ex_seq, ex_fid in excluded:
+        chosen_by_seq.setdefault(ex_seq, []).append(ex_fid)
     cap = max(0, min(target_k, len(candidates)))
 
     for cand in candidates:

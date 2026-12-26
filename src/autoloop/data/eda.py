@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+from PIL import Image
 
 from autoloop.config import DatasetConfig
 from autoloop.core.geometry import parse_kitti_calib
@@ -30,6 +31,23 @@ def _split_lookup(dataset_cfg: DatasetConfig) -> dict[str, str]:
     for seq_id in dataset_cfg.sequence_split.golden_test:
         lookup[seq_id] = "golden_test"
     return lookup
+
+
+def resolve_sequence_image_size(
+    root_dir: Path, seq_id: str, fallback: tuple[int, int]
+) -> tuple[int, int]:
+    """Read actual (width, height) from the first PNG in a sequence, falling back to config."""
+    img_dir = root_dir / "training" / "image_02" / seq_id
+    if img_dir.is_dir():
+        for png in sorted(img_dir.glob("*.png"))[:1]:
+            try:
+                with Image.open(png) as im:
+                    w, h = im.size
+                    if w > 0 and h > 0:
+                        return (int(w), int(h))
+            except OSError:
+                continue
+    return fallback
 
 
 def count_sequence_frames(
@@ -134,12 +152,14 @@ def run_kitti_eda(
             velo_loader = _make_optional_velo_loader(velo_dir)
             if velo_loader is not None:
                 lidar_seqs_used += 1
+            img_size = resolve_sequence_image_size(root_dir, seq_id, dataset_cfg.image_size)
             flags = run_sequence_qc(
                 seq_id=seq_id,
                 frames_objects=frames,
                 calib=calib,
                 velodyne_loader=velo_loader,
                 dataset_cfg=dataset_cfg,
+                image_size=img_size,
             )
             seq_flag_count = len(flags)
             qc_summary = summarize_qc_flags(flags)

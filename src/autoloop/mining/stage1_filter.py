@@ -9,8 +9,9 @@ import numpy as np
 
 from autoloop.config import ActiveLearningConfig, GeometryConfig
 from autoloop.core.geometry import (
+    _ensure_xyz,
     cam_rect_to_image,
-    compute_lidar_depth_consistency,
+    compute_lidar_depth_consistency_from_uv,
     velo_to_cam_rect,
 )
 from autoloop.core.schemas import Calibration
@@ -19,7 +20,10 @@ from autoloop.models.base import Detection2D
 
 def compute_detection_uncertainty(det: Detection2D) -> float:
     """Compute per-detection uncertainty in [0, 1], peaking near confidence = 0.5."""
-    score = min(1.0, max(0.0, float(det.score)))
+    score = float(det.score)
+    if not math.isfinite(score):
+        score = 0.5
+    score = min(1.0, max(0.0, score))
     u_conf = 1.0 - abs(2.0 * score - 1.0)
     if len(det.class_probs) >= 2:
         probs = [max(0.0, float(p)) for p in det.class_probs.values()]
@@ -71,13 +75,39 @@ def compute_frame_lidar_anomaly(
             "unexplained_lidar_ratio": 0.0,
         }
 
+    # Project LiDAR ONCE per frame for both per-box consistency and foreground coverage (RT-16)
+    xyz = _ensure_xyz(points_velo)
+    if xyz.shape[0] == 0:
+        return {
+            "lidar_available": False,
+            "anomaly_score": 0.0,
+            "empty_box_ratio": 0.0,
+            "noisy_box_ratio": 0.0,
+            "unexplained_lidar_ratio": 0.0,
+        }
+
+    pts_cam = velo_to_cam_rect(xyz, calib)
+    cull_cam = pts_cam[pts_cam[:, 2] >= max(0.05, geom_cfg.min_depth_m * 0.5)]
+    img_w, img_h = image_size
+    uv_all, depth_all = cam_rect_to_image(cull_cam, calib)
+    in_bounds = (
+        (depth_all >= geom_cfg.min_depth_m)
+        & (depth_all <= geom_cfg.max_depth_m)
+        & (uv_all[:, 0] >= 0.0)
+        & (uv_all[:, 0] <= img_w)
+        & (uv_all[:, 1] >= 0.0)
+        & (uv_all[:, 1] <= img_h)
+    )
+    frame_uv = uv_all[in_bounds]
+    frame_z = depth_all[in_bounds]
+
     empty_count = 0
     noisy_count = 0
     for det in detections:
-        stats = compute_lidar_depth_consistency(
-            points_velo,
+        stats = compute_lidar_depth_consistency_from_uv(
+            frame_uv,
+            frame_z,
             det.box2d,
-            calib,
             min_depth_m=geom_cfg.min_depth_m,
             max_depth_m=geom_cfg.max_depth_m,
             min_pts=geom_cfg.min_lidar_pts_in_2d_box,
@@ -93,37 +123,26 @@ def compute_frame_lidar_anomaly(
     noisy_ratio = (noisy_count / n_det) if n_det > 0 else 0.0
 
     # Foreground elevated LiDAR check (in rectified cam0: +Y down, road ~ y=1.65-1.75m)
-    pts_cam = velo_to_cam_rect(points_velo, calib)
     fg_mask = (
-        (pts_cam[:, 2] >= 3.0)
-        & (pts_cam[:, 2] <= 45.0)
-        & (pts_cam[:, 1] >= -2.5)
-        & (pts_cam[:, 1] <= 1.35)
+        (cull_cam[:, 2] >= 3.0)
+        & (cull_cam[:, 2] <= 45.0)
+        & (cull_cam[:, 1] >= -2.5)
+        & (cull_cam[:, 1] <= 1.35)
+        & in_bounds
     )
-    fg_pts = pts_cam[fg_mask]
-    img_w, img_h = image_size
+    uv_view = uv_all[fg_mask]
     unexplained_ratio = 0.0
-    if fg_pts.shape[0] > 0:
-        uv, depth_z = cam_rect_to_image(fg_pts, calib)
-        in_view = (
-            (depth_z > 0.1)
-            & (uv[:, 0] >= 0.0)
-            & (uv[:, 0] <= img_w)
-            & (uv[:, 1] >= 0.0)
-            & (uv[:, 1] <= img_h)
-        )
-        uv_view = uv[in_view]
-        if uv_view.shape[0] > 0:
-            covered = np.zeros(uv_view.shape[0], dtype=bool)
-            for det in detections:
-                b = det.box2d
-                covered |= (
-                    (uv_view[:, 0] >= b.x1)
-                    & (uv_view[:, 0] <= b.x2)
-                    & (uv_view[:, 1] >= b.y1)
-                    & (uv_view[:, 1] <= b.y2)
-                )
-            unexplained_ratio = float(np.mean(~covered))
+    if uv_view.shape[0] > 0:
+        covered = np.zeros(uv_view.shape[0], dtype=bool)
+        for det in detections:
+            b = det.box2d
+            covered |= (
+                (uv_view[:, 0] >= b.x1)
+                & (uv_view[:, 0] <= b.x2)
+                & (uv_view[:, 1] >= b.y1)
+                & (uv_view[:, 1] <= b.y2)
+            )
+        unexplained_ratio = float(np.mean(~covered))
 
     score = min(1.0, max(0.0, 0.45 * empty_ratio + 0.25 * noisy_ratio + 0.30 * unexplained_ratio))
     return {

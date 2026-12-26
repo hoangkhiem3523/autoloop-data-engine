@@ -4,18 +4,29 @@ from __future__ import annotations
 
 import json
 import re
+import secrets
+from collections import deque
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 from autoloop import __version__
-from autoloop.config import load_project_config
+from autoloop.config import DatasetConfig, load_project_config
 from autoloop.data.download_kitti import verify_kitti_tracking_layout
 from autoloop.logging_utils import get_git_status
+from autoloop.review.store import (
+    ReviewDecision,
+    append_review_decision,
+    build_frame_review_bundle,
+    load_review_decisions,
+    summarize_review_ledger,
+)
 
-_SAFE_RUN_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
+_SAFE_RUN_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}\Z")
+_SAFE_SEQ_ID_RE = re.compile(r"^\d{4}\Z")
+_MAX_POST_BYTES = 1_048_576  # 1 MiB strict ceiling (RT-04)
 _DASHBOARD_TEMPLATE_PATH = Path(__file__).with_name("dashboard.html")
 
 
@@ -43,7 +54,9 @@ def read_run_log_lines(
         raise FileNotFoundError(f"Log file not found for run_id={run_id}")
 
     lines: list[dict[str, Any]] = []
-    for raw in target.read_text(encoding="utf-8").splitlines()[-limit:]:
+    with target.open("r", encoding="utf-8") as fh:
+        tail = deque(fh, maxlen=limit)
+    for raw in tail:
         raw = raw.strip()
         if not raw:
             continue
@@ -84,6 +97,16 @@ def build_dashboard_payload(
         project_root / "data" / "processed" / "yolo_seed10" / "export_manifest.json"
     )
     mining_queue = _safe_read_json(project_root / "logs" / "runs" / "mining_queue.json")
+    eval_report = _safe_read_json(project_root / "logs" / "runs" / "eval_report.json")
+    onnx_bench = _safe_read_json(project_root / "logs" / "runs" / "onnx_bench.json")
+    try:
+        review_summary = summarize_review_ledger(project_root / "logs" / "reviews")
+    except Exception:
+        review_summary = {
+            "round_id": "round_current",
+            "total_reviewed": 0,
+            "counts": {"approve": 0, "reject": 0, "flag": 0},
+        }
 
     manifest_dir = project_root / "logs" / "manifests"
     recent_runs: list[dict[str, Any]] = []
@@ -110,11 +133,123 @@ def build_dashboard_payload(
         "qc_report": qc_report,
         "yolo_manifest": yolo_manifest,
         "mining_queue": mining_queue,
+        "eval_report": eval_report,
+        "onnx_bench": onnx_bench,
+        "review_summary": review_summary,
         "recent_runs": recent_runs,
     }
 
 
-def _make_handler(project_root: Path, config_dir: Path | None) -> type[BaseHTTPRequestHandler]:
+def _load_dataset_cfg(project_root: Path, config_dir: Path | None) -> tuple[DatasetConfig, Path]:
+    cfg_dir = config_dir or (project_root / "configs")
+    cfg, _ = load_project_config(cfg_dir)
+    return cfg.dataset, project_root / cfg.dataset.root_dir
+
+
+def _build_review_queue_payload(
+    project_root: Path,
+    config_dir: Path | None,
+    round_id: str = "round_current",
+) -> dict[str, Any]:
+    decisions = load_review_decisions(project_root / "logs" / "reviews", round_id)
+    try:
+        ds_cfg, _ = _load_dataset_cfg(project_root, config_dir)
+        allowed_pool = set(ds_cfg.sequence_split.train_pool)
+    except Exception:
+        allowed_pool = set()
+
+    mq = _safe_read_json(project_root / "logs" / "runs" / "mining_queue.json")
+    items: list[dict[str, Any]] = []
+    source = "empty"
+
+    if mq and mq.get("queue"):
+        source = "mining_queue"
+        for q in mq["queue"]:
+            seq_id = str(q["seq_id"])
+            if allowed_pool and seq_id not in allowed_pool:
+                continue  # strict train_pool allowlist (RT-06)
+            fid = int(q["frame_id"])
+            dec = decisions.get((seq_id, fid))
+            items.append(
+                {
+                    "seq_id": seq_id,
+                    "frame_id": fid,
+                    "score": q.get("composite_score", 0.0),
+                    "rationale": q.get("rationale", "mining queue"),
+                    "decision": dec.decision if dec else None,
+                    "notes": dec.notes if dec else "",
+                }
+            )
+    else:
+        eda = _safe_read_json(project_root / "logs" / "runs" / "eda_summary.json")
+        if eda:
+            source = "eda_qc_fallback"
+            seen: set[tuple[str, int]] = set()
+            for flag in eda.get("qc_flags_sample", []):
+                seq_id = str(flag["seq_id"])
+                if allowed_pool and seq_id not in allowed_pool:
+                    continue  # NEVER leak val/golden_test into Review Gate (RT-06)
+                fid = int(flag["frame_id"])
+                if (seq_id, fid) in seen:
+                    continue
+                seen.add((seq_id, fid))
+                dec = decisions.get((seq_id, fid))
+                items.append(
+                    {
+                        "seq_id": seq_id,
+                        "frame_id": fid,
+                        "score": 1.0 if flag.get("severity") == "error" else 0.7,
+                        "rationale": f"{flag.get('rule_id')}: {flag.get('message', '')}",
+                        "decision": dec.decision if dec else None,
+                        "notes": dec.notes if dec else "",
+                    }
+                )
+                if len(items) >= 40:
+                    break
+            if len(items) < 10:
+                for seq in eda.get("sequences", []):
+                    if seq.get("split") != "train_pool":
+                        continue
+                    key = (str(seq["seq_id"]), 0)
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    dec = decisions.get(key)
+                    items.append(
+                        {
+                            "seq_id": key[0],
+                            "frame_id": 0,
+                            "score": 0.5,
+                            "rationale": "train_pool sample frame",
+                            "decision": dec.decision if dec else None,
+                            "notes": dec.notes if dec else "",
+                        }
+                    )
+                    if len(items) >= 20:
+                        break
+
+    return {
+        "round_id": round_id,
+        "source": source,
+        "summary": summarize_review_ledger(project_root / "logs" / "reviews", round_id),
+        "items": items,
+    }
+
+
+def _is_ascii_digits(val: str) -> bool:
+    return bool(val) and val.isascii() and val.isdigit()
+
+
+def _make_handler(
+    project_root: Path,
+    config_dir: Path | None,
+    port: int = 8765,
+    csrf_token: str | None = None,
+) -> type[BaseHTTPRequestHandler]:
+    token = csrf_token or secrets.token_hex(24)
+    allowed_hosts = {f"127.0.0.1:{port}", f"localhost:{port}", "127.0.0.1", "localhost"}
+    allowed_origins = {f"http://127.0.0.1:{port}", f"http://localhost:{port}"}
+
     class DashboardHandler(BaseHTTPRequestHandler):
         def _send_json(self, payload: dict[str, Any], status: HTTPStatus = HTTPStatus.OK) -> None:
             raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -132,17 +267,88 @@ def _make_handler(project_root: Path, config_dir: Path | None) -> type[BaseHTTPR
             self.end_headers()
             self.wfile.write(raw)
 
+        def _host_allowed(self) -> bool:
+            host = (self.headers.get("Host") or "").strip().lower()
+            return (not host) or (host in allowed_hosts)
+
         def do_GET(self) -> None:  # noqa: N802
+            if not self._host_allowed():
+                self._send_json({"error": "Forbidden Host"}, HTTPStatus.FORBIDDEN)
+                return
             parsed = urlparse(self.path)
             path = parsed.path
 
             if path in ("/", "/index.html"):
                 html = _DASHBOARD_TEMPLATE_PATH.read_text(encoding="utf-8")
-                self._send_html(html)
+                meta = f'<meta name="autoloop-csrf" content="{token}" />\n</head>'
+                self._send_html(html.replace("</head>", meta, 1))
                 return
 
             if path == "/api/state":
                 self._send_json(build_dashboard_payload(project_root, config_dir))
+                return
+
+            if path == "/api/review/queue":
+                qs = parse_qs(parsed.query)
+                round_id = (qs.get("round_id") or ["round_current"])[0]
+                try:
+                    payload = _build_review_queue_payload(project_root, config_dir, round_id)
+                except ValueError as exc:
+                    self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                    return
+                self._send_json(payload)
+                return
+
+            if path == "/api/review/frame":
+                qs = parse_qs(parsed.query)
+                seq_id = (qs.get("seq") or [""])[0]
+                frame_raw = (qs.get("frame") or [""])[0]
+                if not _SAFE_SEQ_ID_RE.match(seq_id) or not _is_ascii_digits(frame_raw):
+                    self._send_json({"error": "Invalid seq or frame"}, HTTPStatus.BAD_REQUEST)
+                    return
+                try:
+                    ds_cfg, ds_root = _load_dataset_cfg(project_root, config_dir)
+                    if seq_id not in set(ds_cfg.sequence_split.train_pool):
+                        self._send_json(
+                            {"error": "Sequence is outside train_pool (locked split)"},
+                            HTTPStatus.FORBIDDEN,
+                        )
+                        return
+                    bundle = build_frame_review_bundle(ds_root, seq_id, int(frame_raw), ds_cfg)
+                except (ValueError, OSError) as exc:
+                    self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                    return
+                self._send_json(bundle)
+                return
+
+            if path.startswith("/api/kitti/image/"):
+                parts = path[len("/api/kitti/image/") :].strip("/").split("/")
+                if (
+                    len(parts) != 2
+                    or not _SAFE_SEQ_ID_RE.match(parts[0])
+                    or not _is_ascii_digits(parts[1])
+                ):
+                    self._send_json({"error": "Invalid image path"}, HTTPStatus.BAD_REQUEST)
+                    return
+                seq_id, fid = parts[0], int(parts[1])
+                try:
+                    _, ds_root = _load_dataset_cfg(project_root, config_dir)
+                except Exception:
+                    ds_root = project_root / "data" / "kitti_tracking"
+                img_path = ds_root / "training" / "image_02" / seq_id / f"{fid:06d}.png"
+                if not img_path.is_file():
+                    self._send_json({"error": "Image not extracted yet"}, HTTPStatus.NOT_FOUND)
+                    return
+                try:
+                    raw = img_path.read_bytes()
+                except OSError as exc:
+                    self._send_json({"error": str(exc)}, HTTPStatus.INTERNAL_SERVER_ERROR)
+                    return
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", "image/png")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
                 return
 
             if path.startswith("/api/runs/") and path.endswith("/log"):
@@ -160,6 +366,62 @@ def _make_handler(project_root: Path, config_dir: Path | None) -> type[BaseHTTPR
 
             self._send_json({"error": "Not found"}, HTTPStatus.NOT_FOUND)
 
+        def do_POST(self) -> None:  # noqa: N802
+            if not self._host_allowed():
+                self._send_json({"error": "Forbidden Host"}, HTTPStatus.FORBIDDEN)
+                return
+            origin = (self.headers.get("Origin") or "").strip().lower()
+            if origin and origin not in allowed_origins:
+                self._send_json({"error": "Forbidden Origin"}, HTTPStatus.FORBIDDEN)
+                return
+            if self.headers.get("X-AutoLoop-Token") != token:
+                self._send_json({"error": "Invalid CSRF token"}, HTTPStatus.FORBIDDEN)
+                return
+            ctype = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
+            if ctype != "application/json":
+                self._send_json(
+                    {"error": "Content-Type must be application/json"},
+                    HTTPStatus.UNSUPPORTED_MEDIA_TYPE,
+                )
+                return
+
+            parsed = urlparse(self.path)
+            if parsed.path != "/api/review/decision":
+                self._send_json({"error": "Not found"}, HTTPStatus.NOT_FOUND)
+                return
+
+            raw_len = self.headers.get("Content-Length", "")
+            if not _is_ascii_digits(raw_len):
+                self._send_json({"error": "Invalid Content-Length"}, HTTPStatus.BAD_REQUEST)
+                return
+            length = int(raw_len)
+            if length <= 0 or length > _MAX_POST_BYTES:
+                self._send_json(
+                    {"error": f"Payload size must be 1..{_MAX_POST_BYTES} bytes"},
+                    HTTPStatus.REQUEST_ENTITY_TOO_LARGE if length > _MAX_POST_BYTES
+                    else HTTPStatus.BAD_REQUEST,
+                )
+                return
+
+            try:
+                body = json.loads(self.rfile.read(length).decode("utf-8"))
+                decision = ReviewDecision.model_validate(body)
+                ds_cfg, _ = _load_dataset_cfg(project_root, config_dir)
+                if decision.seq_id not in set(ds_cfg.sequence_split.train_pool):
+                    self._send_json(
+                        {"error": "Cannot review locked val/golden_test sequence"},
+                        HTTPStatus.FORBIDDEN,
+                    )
+                    return
+                append_review_decision(project_root / "logs" / "reviews", decision)
+                summary = summarize_review_ledger(
+                    project_root / "logs" / "reviews", decision.round_id
+                )
+            except Exception as exc:
+                self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                return
+            self._send_json({"ok": True, "decision": decision.model_dump(), "summary": summary})
+
         def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
             return
 
@@ -173,7 +435,9 @@ def serve_dashboard(
     config_dir: Path | None = None,
 ) -> None:
     """Start the local AutoLoop Control Tower HTTP server."""
-    server = ThreadingHTTPServer((host, port), _make_handler(project_root.resolve(), config_dir))
+    server = ThreadingHTTPServer(
+        (host, port), _make_handler(project_root.resolve(), config_dir, port=port)
+    )
     print(f"AutoLoop Control Tower running at http://{host}:{port}/", flush=True)
     try:
         server.serve_forever()

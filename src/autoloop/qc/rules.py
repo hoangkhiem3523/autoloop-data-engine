@@ -8,7 +8,13 @@ from collections.abc import Callable
 import numpy as np
 
 from autoloop.config import DatasetConfig
-from autoloop.core.geometry import compute_lidar_depth_consistency, project_box3d_to_2d
+from autoloop.core.geometry import (
+    _ensure_xyz,
+    cam_rect_to_image,
+    compute_lidar_depth_consistency_from_uv,
+    project_box3d_to_2d,
+    velo_to_cam_rect,
+)
 from autoloop.core.schemas import Calibration, QCFlag, TrackObject
 
 
@@ -43,11 +49,49 @@ def run_sequence_qc(
     img_sz = image_size or dataset_cfg.image_size
 
     prev_by_track: dict[int, TrackObject] = {}
+    img_w, img_h = img_sz
     for frame_id in sorted(frames_objects.keys()):
         objs = frames_objects[frame_id]
         pts_velo = velodyne_loader(frame_id) if velodyne_loader is not None else None
+        frame_uv: np.ndarray | None = None
+        frame_z: np.ndarray | None = None
+        if pts_velo is not None:
+            xyz = _ensure_xyz(pts_velo)
+            if xyz.shape[0] > 0:
+                pts_cam = velo_to_cam_rect(xyz, calib)
+                pts_cam = pts_cam[pts_cam[:, 2] >= max(0.05, geom.min_depth_m * 0.5)]
+                uv_all, z_all = cam_rect_to_image(pts_cam, calib)
+                # Pre-filter strictly to image bounds & depth range ONCE per frame (~10x speedup)
+                in_view = (
+                    (z_all >= geom.min_depth_m)
+                    & (z_all <= geom.max_depth_m)
+                    & (uv_all[:, 0] >= 0.0)
+                    & (uv_all[:, 0] <= img_w)
+                    & (uv_all[:, 1] >= 0.0)
+                    & (uv_all[:, 1] <= img_h)
+                )
+                frame_uv = uv_all[in_view]
+                frame_z = z_all[in_view]
+            else:
+                frame_uv = np.empty((0, 2), dtype=np.float64)
+                frame_z = np.empty((0,), dtype=np.float64)
 
+        seen_track_ids: set[int] = set()
         for obj in objs:
+            if obj.track_id >= 0:
+                if obj.track_id in seen_track_ids:
+                    flags.append(
+                        QCFlag(
+                            seq_id=seq_id,
+                            frame_id=frame_id,
+                            track_id=obj.track_id,
+                            rule_id="QC_DUPLICATE_TRACK_ID",
+                            severity="error",
+                            message=f"Duplicate track_id #{obj.track_id} in frame {frame_id}",
+                            details={"frame_id": frame_id},
+                        )
+                    )
+                seen_track_ids.add(obj.track_id)
             # Rule 1: Degenerate 2D box
             if (
                 not obj.box2d.is_valid
@@ -72,11 +116,11 @@ def run_sequence_qc(
                 )
             else:
                 # Rules 2 & 3: LiDAR depth consistency inside 2D box (optional if LiDAR present)
-                if pts_velo is not None:
-                    depth_stats = compute_lidar_depth_consistency(
-                        pts_velo,
+                if frame_uv is not None and frame_z is not None:
+                    depth_stats = compute_lidar_depth_consistency_from_uv(
+                        frame_uv,
+                        frame_z,
                         obj.box2d,
-                        calib,
                         min_depth_m=geom.min_depth_m,
                         max_depth_m=geom.max_depth_m,
                         min_pts=geom.min_lidar_pts_in_2d_box,
@@ -136,14 +180,16 @@ def run_sequence_qc(
                         )
                     )
 
-            # Rules 5 & 6: Temporal continuity checks on consecutive frames (dt == 1)
+            # Rules 5 & 6: Temporal continuity checks on consecutive or short-gap frames (dt <= 3)
             prev = prev_by_track.get(obj.track_id) if obj.track_id >= 0 else None
-            if prev is not None and (frame_id - prev.frame_id) == 1:
+            dt_frames = (frame_id - prev.frame_id) if prev is not None else 0
+            if prev is not None and 1 <= dt_frames <= 3:
                 dx = obj.box3d.x - prev.box3d.x
                 dy = obj.box3d.y - prev.box3d.y
                 dz = obj.box3d.z - prev.box3d.z
                 jump_m = float(np.sqrt(dx * dx + dy * dy + dz * dz))
-                if jump_m > qc.max_frame_jump_m:
+                max_jump = qc.max_frame_jump_m * dt_frames
+                if jump_m > max_jump:
                     flags.append(
                         QCFlag(
                             seq_id=seq_id,
@@ -152,10 +198,14 @@ def run_sequence_qc(
                             rule_id="QC_TEMPORAL_TELEPORT",
                             severity="error",
                             message=(
-                                f"Track #{obj.track_id} jumped {jump_m:.2f}m in 1 frame "
-                                f"(max={qc.max_frame_jump_m:.2f}m)"
+                                f"Track #{obj.track_id} jumped {jump_m:.2f}m in "
+                                f"{dt_frames} frame(s) (max={max_jump:.2f}m)"
                             ),
-                            details={"jump_m": round(jump_m, 3), "prev_frame": prev.frame_id},
+                            details={
+                                "jump_m": round(jump_m, 3),
+                                "prev_frame": prev.frame_id,
+                                "dt_frames": dt_frames,
+                            },
                         )
                     )
 

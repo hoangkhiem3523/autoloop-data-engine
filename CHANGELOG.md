@@ -23,15 +23,55 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 - **Multi-Threaded & ABDM Downloader:** Added IDM-style concurrent HTTP Range downloading
   (`--backend python --connections 8`), native AB Download Manager CLI queuing (`--backend abdm`),
   and `--extract-only` post-download extraction.
+- **Stage 1 Week 3 — Review-by-Exception & Active Learning Round Builder:** Added append-only
+  review ledger (`src/autoloop/review/store.py`), 2D+LiDAR frame review bundle API, Active Learning
+  round builder with replay mix and human overrides (`src/autoloop/data/round_builder.py`,
+  `autoloop build-round`).
+- **Stage 1 Week 4 — Slice Evaluation, Regression Gate & ONNX Benchmarking:** Added exact AP@50
+  slice evaluator and regression gate (`src/autoloop/eval/slice_eval.py`, `autoloop evaluate`),
+  ONNX Runtime benchmark helper (`src/autoloop/eval/onnx_bench.py`, `autoloop benchmark-onnx`), and
+  Colab export script (`training/colab/03_export_and_bench_onnx.py`).
+- **Control Tower Views `06` & `07`:** Added `06 Review Gate` (real KITTI image + 2D boxes +
+  depth-colored LiDAR overlay canvas with keyboard triage shortcuts) and `07 Eval & Gate`
+  following `DESIGN.md` Industrial Technical Light.
 - **Week 2 Active Learning Mining & VLM Critic Stack:** Added `src/autoloop/mining/`
   (`stage1_filter.py`, `vlm_critic.py`, `acquisition.py`), resumable Colab runner
   `training/colab/02_run_vlm_critic.py`, CLI `autoloop mine` / `autoloop mine-demo`, and
   `tests/test_mining.py` (strict anti-leakage, ~70% VLM compute gating, temporal stride diversity).
+- **4D Offboard Auto-Labeling (`offboard-4d`):** Added `src/autoloop/offboard/track4d.py` with
+  OxTS SE(3) Mercator ENU world-frame RTS 6-state Kalman smoothing, circular yaw unwrap/smoothing,
+  median `(h, w, l)` lock, Static vs. Dynamic separation, and Track-Local Multi-Sweep rescue
+  (`tests/test_offboard_4d.py`).
+- **Zero-Devkit `nuScenes v1.0-mini` Adapter:** Added `src/autoloop/data/nuscenes_adapter.py`
+  (`autoloop download-nuscenes`, `autoloop eda-nuscenes`) with explicit `[w,x,y,z]->[x,y,z,w]`
+  quaternion handling and hardened `safe_extract_tar_gz` (`tests/test_nuscenes_and_sea.py`).
+- **SEA Dense-Motorbike Catalog & Taxonomy:** Added `src/autoloop/data/sea_motorbike.py`
+  (`autoloop sea-catalog`), unified SEA class mapping, HuggingFace Hub API prober, and YOLO
+  dataset directory auditor.
+- **Chinese AD SOTA Research & Red-Team Audit:** Added
+  `docs/research/chinese_sota_and_sea_data.md` (Huawei ADS, Li Auto DriveVLM, Horizon Sparse4D,
+  UniAD/SparseDrive, Megvii CBGS), `docs/logs/red_team_audit.md` (`RT-01`..`RT-25`), and
+  `tests/test_red_team_fixes.py`.
 
 ### Changed
 - **Industrial Technical Light UI Redesign:** Added `DESIGN.md` (drafting-paper `#FAFAFA`, carbon
   ink `#111111`, hairline `1px` borders, anti-slop ban list), rebuilt `dashboard.html` with fixed
   Left Rail, unified Telemetry Strip, and new live `03 Mining Queue` view backed by `server.py`.
+
+### Fixed
+- Remediated all 25 findings (`RT-01`..`RT-25`) from the independent adversarial red-team audit:
+  unbiased shared-frame slice AP50 (`ignore_by_key`), fail-closed regression gate checks,
+  OxTS world-frame RTS compensation and parameter validation, gap-aware multi-sweep with LRU
+  Velodyne cache, near-plane cuboid edge clipping, per-sequence real PNG dimension resolution,
+  cumulative review ledger merging with rejected-replay purge, `raw_decode` VLM JSON extraction
+  ignoring preamble footnotes, single-pass LiDAR projection in `stage1_filter.py`, connection-scoped
+  parallel download segment names, duplicate `track_id` Auto-QC rule, and camera-frame depth culling.
+
+### Security
+- Hardened `safe_extract_tar_gz` against TarSlip, symlinks, hardlinks, device nodes, and prefix
+  escapes (`RT-01`); added `Host`/`Origin`/`X-AutoLoop-Token` CSRF/`Content-Type` checks, strict
+  `1..1_048_576` byte body cap, and `train_pool` allowlist locking on Review Gate endpoints
+  (`RT-04`, `RT-05`, `RT-06`); validated HuggingFace `repo_id` and YOLO audit paths (`RT-21`).
 
 <!-- Add upcoming changes under Added / Changed / Deprecated / Removed / Fixed / Security -->
 

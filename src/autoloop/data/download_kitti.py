@@ -61,7 +61,21 @@ def download_file_resumable(url: str, dest: Path, chunk_size: int = 1024 * 1024)
 
     headers = {"Range": f"bytes={existing}-"} if existing > 0 else {}
     req = urllib.request.Request(url, headers=headers)
-    with urllib.request.urlopen(req, timeout=30) as resp:
+    try:
+        resp_cm = urllib.request.urlopen(req, timeout=30)
+    except urllib.error.HTTPError as exc:
+        if exc.code == 416 and existing > 0:
+            # Handle already-finished .part file safely (RT-18)
+            cr = exc.headers.get("Content-Range", "")
+            if "/" in cr and cr.rsplit("/", 1)[-1].isdigit():
+                remote_total = int(cr.rsplit("/", 1)[-1])
+                if existing == remote_total:
+                    part_path.replace(dest)
+                    return dest
+            part_path.unlink(missing_ok=True)
+            return download_file_resumable(url, dest, chunk_size=chunk_size)
+        raise
+    with resp_cm as resp:
         status = getattr(resp, "status", 200)
         mode = "ab" if (existing > 0 and status == 206) else "wb"
         if mode == "wb":
@@ -131,6 +145,11 @@ def _download_segment(
     return written
 
 
+def _parallel_part_paths(dest: Path, n_segs: int, total_size: int) -> list[Path]:
+    """Scope parallel segment filenames by (n_segs, total_size) to prevent resume collision."""
+    return [dest.with_name(f"{dest.name}.{n_segs}x.{total_size}.part.{i}") for i in range(n_segs)]
+
+
 def download_file_parallel(
     url: str,
     dest: Path,
@@ -157,11 +176,11 @@ def download_file_parallel(
 
     n_segs = min(connections, max(1, total_size // max(1, chunk_size)))
     base = total_size // n_segs
+    part_paths = _parallel_part_paths(dest, n_segs, total_size)
     ranges: list[tuple[int, int, int, Path]] = []
-    for idx in range(n_segs):
+    for idx, part_path in enumerate(part_paths):
         start = idx * base
         end = (total_size - 1) if idx == n_segs - 1 else (start + base - 1)
-        part_path = dest.with_name(f"{dest.name}.part.{idx}")
         ranges.append((idx, start, end, part_path))
 
     already = sum(
@@ -289,6 +308,14 @@ def extract_kitti_archives(root_dir: Path, components: list[str]) -> list[dict[s
             )
             continue
         with zipfile.ZipFile(dest, "r") as zf:
+            infos = zf.infolist()
+            if len(infos) > 100_000:
+                raise ValueError(f"Archive {dest.name} exceeds safe member limit ({len(infos)})")
+            total_uncompressed = sum(info.file_size for info in infos)
+            if total_uncompressed > 120 * 1024**3:
+                raise ValueError(
+                    f"Archive {dest.name} exceeds safe uncompressed limit ({total_uncompressed} B)"
+                )
             zf.extractall(root_dir)
         results.append(
             {

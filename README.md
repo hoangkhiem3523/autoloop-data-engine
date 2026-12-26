@@ -101,23 +101,30 @@ All numbers are tracked exclusively in [`EXPERIMENTS.md`](EXPERIMENTS.md). No si
 autoloop-data-engine/
 ├── .github/workflows/ci.yml      # Ruff + Pytest + synthetic CLI smoke test
 ├── configs/                      # Frozen YAML configs (dataset, active_learning, logging)
-├── docs/                         # Master plan, data contract, daily dev log
-├── eval/                         # (Stage 1 Wk4) Slice evaluation & regression gate
+├── docs/
+│   ├── logs/                     # Daily dev log & red-team audit ledger (red_team_audit.md)
+│   ├── research/                 # Chinese AD SOTA & SEA motorbike strategy
+│   ├── data_contract.md          # Canonical schemas & split contract
+│   └── master_plan.md            # 8-week roadmap & exit criteria
 ├── logs/                         # Runtime JSONL logs & RunManifest JSONs (gitignored)
 ├── notebooks/                    # Exploratory & ablation notebooks
 ├── scripts/
 │   └── bump_version.py           # SemVer sync checker & automated bump tool
 ├── src/autoloop/
-│   ├── cli.py                    # Typer CLI (version, doctor, split, demo-synthetic, qc, download-kitti)
+│   ├── cli.py                    # Typer CLI (eda, export-yolo, mine, build-round, evaluate, benchmark-onnx, offboard-4d, download-nuscenes, eda-nuscenes, sea-catalog, ui)
 │   ├── config.py                 # Pydantic validation + SHA-256 fingerprinting
 │   ├── logging_utils.py          # JsonlFormatter + RunContext + RunManifest
 │   ├── core/                     # schemas.py, geometry.py, splits.py
-│   ├── data/                     # kitti_tracking.py, download_kitti.py
-│   ├── qc/                       # rules.py (6 deterministic geometry & temporal QC rules)
+│   ├── data/                     # kitti_tracking.py, download_kitti.py, eda.py, yolo_export.py, round_builder.py, nuscenes_adapter.py, sea_motorbike.py
+│   ├── eval/                     # slice_eval.py (AP50 + regression gate), onnx_bench.py
+│   ├── mining/                   # stage1_filter.py, vlm_critic.py, acquisition.py
+│   ├── offboard/                 # track4d.py (OxTS world-frame RTS + Track-Local Multi-Sweep)
+│   ├── qc/                       # rules.py (deterministic geometry & temporal QC rules)
+│   ├── review/                   # store.py (append-only JSONL review ledger + frame bundles)
+│   ├── ui/                       # server.py + dashboard.html (Control Tower views 01-07)
 │   └── models/                   # base.py (swappable 2D, 3D, VLM adapter interfaces)
-├── tests/                        # Exhaustive pytest suite (geometry, splits, QC, logging, CLI, release)
-├── tool/                         # (Stage 1 Wk3 / Stage 2 Wk7) Review-by-Exception app
-├── training/colab/               # Cloud GPU smoke test & training runners
+├── tests/                        # Pytest suite (geometry, splits, QC, mining, review, eval, 4D, nuScenes/SEA, red-team regressions)
+├── training/colab/               # Cloud GPU smoke test, YOLO11s seed, VLM critic & ONNX export runners
 ├── CHANGELOG.md                  # Keep a Changelog 1.1.0 release history
 ├── CONTRIBUTING.md               # Branching, Conventional Commits, PR & release checklist
 ├── DECISIONS.md                  # Architecture Decision Records (ADR-001 -> ADR-006)

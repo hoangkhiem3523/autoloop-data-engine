@@ -14,7 +14,7 @@ def validate_sequence_split(split_cfg: SequenceSplitConfig) -> None:
     """Assert that train_pool, val, and golden_test are strictly disjoint and duplicate-free."""
     sets: dict[str, set[str]] = {}
     for split_name in ("train_pool", "val", "golden_test"):
-        items = list(getattr(split_cfg, split_name))
+        items = [s.strip() for s in getattr(split_cfg, split_name)]
         if not items:
             raise ValueError(f"Split '{split_name}' must not be empty")
         seen = set(items)

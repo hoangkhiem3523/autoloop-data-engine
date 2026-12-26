@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import shutil
 from collections import Counter
 from pathlib import Path
@@ -13,12 +14,14 @@ import yaml
 from autoloop.config import ActiveLearningConfig, DatasetConfig, compute_dict_sha256
 from autoloop.core.schemas import Box2D
 from autoloop.core.splits import select_diverse_frames, validate_sequence_split
-from autoloop.data.eda import count_sequence_frames
+from autoloop.data.eda import count_sequence_frames, resolve_sequence_image_size
 from autoloop.data.kitti_tracking import parse_kitti_tracking_labels
 
 
 def box2d_to_yolo_norm(box: Box2D, img_w: int, img_h: int) -> tuple[float, float, float, float]:
     """Clip a 2D pixel box to image bounds and convert to normalized YOLO (cx, cy, w, h)."""
+    if not all(math.isfinite(v) for v in (box.x1, box.y1, box.x2, box.y2)):
+        return (0.0, 0.0, 0.0, 0.0)
     x1 = max(0.0, min(float(img_w), box.x1))
     y1 = max(0.0, min(float(img_h), box.y1))
     x2 = max(0.0, min(float(img_w), box.x2))
@@ -123,8 +126,12 @@ def export_yolo_dataset(
     for out_split, seqs in split_specs:
         lbl_out_dir = output_dir / "labels" / out_split
         img_out_dir = output_dir / "images" / out_split
+        if lbl_out_dir.is_dir():
+            shutil.rmtree(lbl_out_dir)
         lbl_out_dir.mkdir(parents=True, exist_ok=True)
         if not labels_only:
+            if img_out_dir.is_dir():
+                shutil.rmtree(img_out_dir)
             img_out_dir.mkdir(parents=True, exist_ok=True)
 
         selected_by_split[out_split] = {}
@@ -136,6 +143,7 @@ def export_yolo_dataset(
         for seq_id in sorted(seqs):
             if seq_id not in loaded_frames:
                 continue
+            seq_img_w, seq_img_h = resolve_sequence_image_size(root_dir, seq_id, (img_w, img_h))
             all_fids = list(range(seq_total_frames[seq_id]))
             if out_split == "train":
                 k = train_alloc[seq_id]
@@ -146,15 +154,18 @@ def export_yolo_dataset(
             else:
                 chosen = all_fids
 
-            selected_by_split[out_split][seq_id] = chosen
             frames_map = loaded_frames[seq_id]
             img_src_dir = root_dir / "training" / "image_02" / seq_id
+            written_fids: list[int] = []
 
             for fid in chosen:
                 stem = f"{seq_id}_{fid:06d}"
+                src_img = img_src_dir / f"{fid:06d}.png"
+                if not labels_only and not src_img.is_file():
+                    continue
                 lines: list[str] = []
                 for obj in frames_map.get(fid, []):
-                    cx, cy, w, h = box2d_to_yolo_norm(obj.box2d, img_w, img_h)
+                    cx, cy, w, h = box2d_to_yolo_norm(obj.box2d, seq_img_w, seq_img_h)
                     if w <= 0.0 or h <= 0.0:
                         continue
                     cid = class_to_id[obj.canonical_class]
@@ -167,12 +178,13 @@ def export_yolo_dataset(
                     encoding="utf-8",
                 )
                 frames_written += 1
+                written_fids.append(fid)
 
                 if not labels_only:
-                    src_img = img_src_dir / f"{fid:06d}.png"
-                    if src_img.is_file():
-                        shutil.copy2(src_img, img_out_dir / f"{stem}.png")
-                        images_copied += 1
+                    shutil.copy2(src_img, img_out_dir / f"{stem}.png")
+                    images_copied += 1
+
+            selected_by_split[out_split][seq_id] = written_fids
 
         split_stats[out_split] = {
             "sequences": sorted(selected_by_split[out_split].keys()),

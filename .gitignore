@@ -14,6 +14,8 @@ build/
 # Datasets & large binary artifacts (zero-leak / keep repo lightweight)
 data/raw/
 data/kitti_tracking/
+data/nuscenes_mini/
+data/sea_motorbike/
 data/processed/
 data/synthetic/
 !data/README.md
