@@ -120,4 +120,5 @@ def test_dashboard_payload_and_safe_log_reader(tmp_path: Path) -> None:
     payload = build_dashboard_payload(project_root=Path("."), config_dir=Path("configs"))
     assert payload["name"] == "autoloop-data-engine"
     assert "dataset_layout" in payload
+    assert "mining_queue" in payload
     assert "recent_runs" in payload

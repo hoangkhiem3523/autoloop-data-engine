@@ -28,6 +28,11 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
   `training/colab/02_run_vlm_critic.py`, CLI `autoloop mine` / `autoloop mine-demo`, and
   `tests/test_mining.py` (strict anti-leakage, ~70% VLM compute gating, temporal stride diversity).
 
+### Changed
+- **Industrial Technical Light UI Redesign:** Added `DESIGN.md` (drafting-paper `#FAFAFA`, carbon
+  ink `#111111`, hairline `1px` borders, anti-slop ban list), rebuilt `dashboard.html` with fixed
+  Left Rail, unified Telemetry Strip, and new live `03 Mining Queue` view backed by `server.py`.
+
 <!-- Add upcoming changes under Added / Changed / Deprecated / Removed / Fixed / Security -->
 
 ## [0.1.0] - 2026-12-27

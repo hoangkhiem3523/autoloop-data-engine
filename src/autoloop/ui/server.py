@@ -83,6 +83,7 @@ def build_dashboard_payload(
     yolo_manifest = _safe_read_json(
         project_root / "data" / "processed" / "yolo_seed10" / "export_manifest.json"
     )
+    mining_queue = _safe_read_json(project_root / "logs" / "runs" / "mining_queue.json")
 
     manifest_dir = project_root / "logs" / "manifests"
     recent_runs: list[dict[str, Any]] = []
@@ -108,6 +109,7 @@ def build_dashboard_payload(
         "split_manifest": split_manifest,
         "qc_report": qc_report,
         "yolo_manifest": yolo_manifest,
+        "mining_queue": mining_queue,
         "recent_runs": recent_runs,
     }
 

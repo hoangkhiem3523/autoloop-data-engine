@@ -3,393 +3,1013 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>AutoLoop Control Tower</title>
+<title>AutoLoop — Control Tower</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet" />
 <style>
   :root {
-    --bg: #0b1019;
-    --panel: #121a28;
-    --panel-alt: #182336;
-    --border: #243249;
-    --text: #e6edf7;
-    --muted: #8ea0bb;
-    --accent: #38bdf8;
-    --green: #22c55e;
-    --amber: #f59e0b;
-    --red: #ef4444;
-    --purple: #a78bfa;
+    --paper: #FAFAFA;
+    --surface: #FFFFFF;
+    --surface-subtle: #F4F4F2;
+    --ink: #111111;
+    --ink-2: #4B5056;
+    --ink-3: #737880;
+    --rule: #E4E4E0;
+    --rule-strong: #C9C9C3;
+    --accent: #0F52BA;
+    --ok: #15803D;
+    --ok-bg: #F2F9F4;
+    --warn: #B45309;
+    --warn-bg: #FCF8F0;
+    --err: #B91C1C;
+    --err-bg: #FCF2F2;
+    --cls-car: #18181B;
+    --cls-ped: #0F52BA;
+    --cls-cyc: #C2410C;
+    --sans: "IBM Plex Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
+    --mono: "IBM Plex Mono", "Cascadia Mono", "Consolas", ui-monospace, monospace;
   }
+
   * { box-sizing: border-box; }
+  html, body { height: 100%; }
   body {
-    margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-    background: var(--bg); color: var(--text); font-size: 14px; line-height: 1.5;
+    margin: 0;
+    background: var(--paper);
+    color: var(--ink);
+    font-family: var(--sans);
+    font-size: 13px;
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
   }
-  header {
-    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
-    gap: 12px; padding: 14px 24px; background: var(--panel); border-bottom: 1px solid var(--border);
-    position: sticky; top: 0; z-index: 20;
+
+  .shell {
+    display: grid;
+    grid-template-columns: 224px minmax(0, 1fr);
+    min-height: 100vh;
   }
-  .brand { display: flex; align-items: center; gap: 10px; }
-  .brand h1 { margin: 0; font-size: 18px; letter-spacing: -0.02em; }
-  .pill {
-    display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px;
-    font-size: 12px; font-weight: 600; background: var(--panel-alt); border: 1px solid var(--border);
-    color: var(--muted); white-space: nowrap;
+
+  /* Left Rail */
+  aside.rail {
+    background: var(--surface);
+    border-right: 1px solid var(--rule);
+    display: flex;
+    flex-direction: column;
+    position: sticky;
+    top: 0;
+    height: 100vh;
+    overflow-y: auto;
   }
-  .pill.ok { color: #86efac; border-color: #166534; background: #052e16; }
-  .pill.warn { color: #fde68a; border-color: #92400e; background: #291802; }
-  .pill.err { color: #fca5a5; border-color: #991b1b; background: #2a0a0a; }
-  .pill.accent { color: #7dd3fc; border-color: #0369a1; background: #082f49; }
-  .pills { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-  nav {
-    display: flex; gap: 6px; padding: 10px 24px; background: #0e1522;
-    border-bottom: 1px solid var(--border); overflow-x: auto;
+  .rail-brand {
+    height: 48px;
+    padding: 0 16px;
+    border-bottom: 1px solid var(--rule);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
   }
-  nav button {
-    background: transparent; border: 1px solid transparent; color: var(--muted);
-    padding: 7px 14px; border-radius: 8px; cursor: pointer; font-weight: 600; font-size: 13px;
+  .brand-lockup {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-family: var(--mono);
+    font-weight: 600;
+    font-size: 12px;
+    letter-spacing: 0.08em;
+    color: var(--ink);
   }
-  nav button:hover { background: var(--panel-alt); color: var(--text); }
-  nav button.active {
-    background: var(--panel-alt); color: var(--accent); border-color: #0c4a6e;
+  .ver-tag {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    color: var(--ink-3);
+    border: 1px solid var(--rule);
+    padding: 1px 5px;
+    border-radius: 2px;
+    font-variant-numeric: tabular-nums;
   }
-  main { padding: 20px 24px 40px; max-width: 1400px; margin: 0 auto; }
-  .tab { display: none; }
-  .tab.active { display: block; }
-  .grid { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); }
-  .card {
-    background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 16px;
+
+  .rail-section-label {
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--ink-3);
+    padding: 16px 16px 6px;
   }
-  .card h3 {
-    margin: 0 0 6px; font-size: 12px; color: var(--muted);
-    text-transform: uppercase; letter-spacing: .04em;
+  nav.rail-nav { display: flex; flex-direction: column; }
+  nav.rail-nav button {
+    display: grid;
+    grid-template-columns: 24px 1fr auto;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    text-align: left;
+    background: transparent;
+    border: 0;
+    border-left: 2px solid transparent;
+    padding: 8px 14px 8px 14px;
+    cursor: pointer;
+    font-family: var(--sans);
+    font-size: 12.5px;
+    font-weight: 500;
+    color: var(--ink-2);
   }
-  .kpi { font-size: 26px; font-weight: 700; letter-spacing: -0.02em; }
-  .sub { font-size: 12px; color: var(--muted); margin-top: 4px; }
-  .section { margin-top: 18px; }
-  .section-title {
-    font-size: 15px; font-weight: 700; margin: 0 0 10px;
-    display: flex; align-items: center; justify-content: space-between;
+  nav.rail-nav button:hover {
+    background: var(--surface-subtle);
+    color: var(--ink);
   }
-  .banner {
-    padding: 12px 16px; border-radius: 10px; margin-bottom: 16px;
-    border: 1px solid #92400e; background: #291802; color: #fde68a; font-size: 13px;
+  nav.rail-nav button.active {
+    background: var(--surface-subtle);
+    border-left-color: var(--accent);
+    color: var(--ink);
+    font-weight: 600;
   }
-  .banner.ok { border-color: #166534; background: #052e16; color: #86efac; }
-  table { width: 100%; border-collapse: collapse; font-size: 13px; }
-  th, td { padding: 8px 10px; text-align: left; border-bottom: 1px solid var(--border); }
-  th {
-    color: var(--muted); font-size: 11px; text-transform: uppercase;
-    letter-spacing: .04em; position: sticky; top: 0; background: var(--panel);
+  .nav-idx {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    color: var(--ink-3);
+    font-variant-numeric: tabular-nums;
   }
-  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
-  tr:hover td { background: rgba(56, 189, 248, 0.05); }
-  .table-wrap {
-    overflow-x: auto; max-height: 460px; overflow-y: auto;
-    border: 1px solid var(--border); border-radius: 10px; background: var(--panel);
+  nav.rail-nav button.active .nav-idx { color: var(--accent); }
+  .nav-cnt {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    color: var(--ink-3);
+    font-variant-numeric: tabular-nums;
   }
-  .bar-bg {
-    width: 100%; height: 8px; background: #1e293b;
-    border-radius: 99px; overflow: hidden; display: flex;
+
+  .rail-readiness {
+    margin-top: 8px;
+    border-top: 1px solid var(--rule);
   }
-  .bar-car { background: #38bdf8; }
-  .bar-ped { background: #22c55e; }
-  .bar-cyc { background: #f59e0b; }
-  .filters { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 12px; }
-  select, input[type=text] {
-    background: var(--panel-alt); color: var(--text); border: 1px solid var(--border);
-    border-radius: 8px; padding: 6px 10px; font-size: 13px;
+  .readiness-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 4px 16px;
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--ink-2);
   }
+  .readiness-name {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+  }
+  .dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--rule-strong);
+    display: inline-block;
+    flex-shrink: 0;
+  }
+  .dot.ok { background: var(--ok); }
+  .dot.warn { background: var(--warn); }
+  .dot.err { background: var(--err); }
+  .readiness-val {
+    font-variant-numeric: tabular-nums;
+    color: var(--ink-3);
+  }
+  .readiness-val.ok { color: var(--ok); font-weight: 500; }
+
+  .rail-footer {
+    margin-top: auto;
+    border-top: 1px solid var(--rule);
+    padding: 12px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .meta-kv {
+    display: flex;
+    justify-content: space-between;
+    font-family: var(--mono);
+    font-size: 10.5px;
+    color: var(--ink-3);
+  }
+  .meta-kv strong { color: var(--ink-2); font-weight: 500; }
+  .meta-kv strong.dirty { color: var(--warn); }
+
+  /* Buttons & Inputs */
   .btn {
-    background: var(--panel-alt); color: var(--text); border: 1px solid var(--border);
-    padding: 6px 12px; border-radius: 8px; cursor: pointer; font-size: 12px; font-weight: 600;
+    background: var(--surface);
+    color: var(--ink);
+    border: 1px solid var(--rule-strong);
+    border-radius: 2px;
+    padding: 5px 10px;
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 500;
+    cursor: pointer;
+    letter-spacing: 0.02em;
   }
-  .btn:hover { border-color: var(--accent); color: var(--accent); }
-  .runs-layout { display: grid; gap: 16px; grid-template-columns: minmax(320px, 1fr) 2fr; }
-  @media (max-width: 900px) { .runs-layout { grid-template-columns: 1fr; } }
-  .run-item {
-    padding: 10px 12px; border-bottom: 1px solid var(--border); cursor: pointer;
-    display: flex; flex-direction: column; gap: 3px;
+  .btn:hover { border-color: var(--ink); background: var(--surface-subtle); }
+  .btn-full { width: 100%; margin-top: 4px; }
+  select, input[type="text"] {
+    background: var(--surface);
+    color: var(--ink);
+    border: 1px solid var(--rule-strong);
+    border-radius: 2px;
+    padding: 5px 8px;
+    font-family: var(--mono);
+    font-size: 11.5px;
+    outline: none;
   }
-  .run-item:hover, .run-item.selected { background: var(--panel-alt); }
-  pre.log-box {
-    margin: 0; background: #070b12; border: 1px solid var(--border); border-radius: 10px;
-    padding: 12px; overflow: auto; max-height: 500px; font-size: 12px;
-    font-family: ui-monospace, SFMono-Regular, Consolas, monospace; color: #cbd5e1;
+  select:focus, input[type="text"]:focus { border-color: var(--accent); }
+
+  /* Main Workbench */
+  .workbench { min-width: 0; display: flex; flex-direction: column; }
+  .topbar {
+    height: 48px;
+    padding: 0 28px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--rule);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    position: sticky;
+    top: 0;
+    z-index: 15;
   }
-  .cmd-card {
-    background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 14px;
-    margin-bottom: 12px;
+  .topbar-title {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
   }
-  .cmd-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+  .topbar-title .idx {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--accent);
+    font-weight: 600;
+  }
+  .topbar-title h1 {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+  }
+  .topbar-right {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--ink-2);
+    font-variant-numeric: tabular-nums;
+  }
+
+  main.canvas {
+    padding: 20px 28px 40px;
+    max-width: 1360px;
+    width: 100%;
+  }
+  .view { display: none; }
+  .view.active { display: block; }
+
+  /* Notice Strip (single hairline rule left bar) */
+  .notice {
+    border: 1px solid var(--rule);
+    border-left: 3px solid var(--ok);
+    background: var(--ok-bg);
+    color: var(--ink);
+    padding: 8px 14px;
+    font-size: 12px;
+    margin-bottom: 18px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .notice.warn {
+    border-left-color: var(--warn);
+    background: var(--warn-bg);
+  }
+  .notice ul { margin: 4px 0 0 16px; padding: 0; }
+
+  /* Unified Telemetry Strip (no floating rounded cards) */
+  .telemetry {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    background: var(--surface);
+    border-top: 1px solid var(--rule);
+    border-bottom: 1px solid var(--rule);
+    border-left: 1px solid var(--rule);
+    margin-bottom: 22px;
+  }
+  .tele-cell {
+    padding: 13px 16px;
+    border-right: 1px solid var(--rule);
+    min-width: 0;
+  }
+  .tele-label {
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--ink-3);
+    margin-bottom: 4px;
+  }
+  .tele-val {
+    font-family: var(--mono);
+    font-size: 21px;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    color: var(--ink);
+    font-variant-numeric: tabular-nums;
+    line-height: 1.2;
+  }
+  .tele-val.accent { color: var(--accent); }
+  .tele-sub {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    color: var(--ink-3);
+    margin-top: 3px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* Section Headers */
+  .section { margin-top: 22px; }
+  .sec-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 8px;
+  }
+  .sec-head h2 {
+    margin: 0;
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.07em;
+    text-transform: uppercase;
+    color: var(--ink-2);
+  }
+  .legend {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    font-family: var(--mono);
+    font-size: 10.5px;
+    color: var(--ink-3);
+  }
+  .legend-item { display: inline-flex; align-items: center; gap: 5px; }
+  .swatch { width: 8px; height: 8px; display: inline-block; }
+
+  /* Dense Technical Tables */
+  .table-frame {
+    background: var(--surface);
+    border: 1px solid var(--rule);
+    overflow: auto;
+    max-height: 460px;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12.5px;
+  }
+  th, td {
+    padding: 7px 11px;
+    text-align: left;
+    border-bottom: 1px solid var(--rule);
+    white-space: nowrap;
+  }
+  tbody tr:last-child td { border-bottom: 0; }
+  th {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: var(--surface-subtle);
+    color: var(--ink-2);
+    font-family: var(--mono);
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    border-bottom: 1px solid var(--rule-strong);
+  }
+  td.num, th.num {
+    text-align: right;
+    font-family: var(--mono);
+    font-variant-numeric: tabular-nums;
+  }
+  td.mono { font-family: var(--mono); font-size: 12px; }
+  tbody tr:hover td { background: #F7F7F5; }
+  td.wrap { white-space: normal; }
+
+  /* Architectural stacked bar */
+  .mix-bar {
+    width: 100%;
+    min-width: 110px;
+    height: 6px;
+    background: var(--surface-subtle);
+    display: flex;
+    overflow: hidden;
+  }
+  .mix-car { background: var(--cls-car); }
+  .mix-ped { background: var(--cls-ped); }
+  .mix-cyc { background: var(--cls-cyc); }
+
+  /* Minimal Tags (sharp 2px radius, hairline border, no neon pills) */
+  .tag {
+    display: inline-block;
+    font-family: var(--mono);
+    font-size: 10.5px;
+    font-weight: 500;
+    padding: 1px 6px;
+    border-radius: 2px;
+    border: 1px solid var(--rule-strong);
+    background: var(--surface-subtle);
+    color: var(--ink-2);
+  }
+  .tag-train_pool { border-color: #BFDBFE; background: #EFF6FF; color: #1E40AF; }
+  .tag-val { border-color: #DDD6FE; background: #F5F3FF; color: #5B21B6; }
+  .tag-golden_test { border-color: #FCD34D; background: #FFFBEB; color: #92400E; }
+  .tag-ok { border-color: #BBF7D0; background: var(--ok-bg); color: var(--ok); }
+  .tag-warn { border-color: #FDE68A; background: var(--warn-bg); color: var(--warn); }
+  .tag-err { border-color: #FECACA; background: var(--err-bg); color: var(--err); }
+
+  .sev-error { color: var(--err); font-family: var(--mono); font-size: 11px; font-weight: 600; }
+  .sev-warning { color: var(--warn); font-family: var(--mono); font-size: 11px; font-weight: 600; }
+  .sev-info { color: var(--accent); font-family: var(--mono); font-size: 11px; font-weight: 600; }
+
+  .filter-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 10px;
+  }
+  .filter-count {
+    margin-left: auto;
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--ink-3);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Run Ledger Split Pane */
+  .ledger-split {
+    display: grid;
+    grid-template-columns: 300px minmax(0, 1fr);
+    border: 1px solid var(--rule);
+    background: var(--surface);
+    min-height: 520px;
+  }
+  .ledger-list {
+    border-right: 1px solid var(--rule);
+    overflow-y: auto;
+    max-height: 580px;
+  }
+  .ledger-list-head {
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--rule);
+    background: var(--surface-subtle);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--ink-2);
+    font-weight: 600;
+  }
+  .run-row {
+    padding: 9px 12px;
+    border-bottom: 1px solid var(--rule);
+    border-left: 2px solid transparent;
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .run-row:hover { background: var(--paper); }
+  .run-row.selected {
+    background: var(--surface-subtle);
+    border-left-color: var(--accent);
+  }
+  .run-row-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    font-size: 12.5px;
+    font-weight: 600;
+  }
+  .run-row-id {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    color: var(--ink-3);
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .ledger-detail {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+  .ledger-detail-head {
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--rule);
+    background: var(--surface-subtle);
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+  }
+  .ledger-meta {
+    padding: 7px 14px;
+    border-bottom: 1px solid var(--rule);
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--ink-2);
+    background: var(--surface);
+  }
+  .log-well {
+    flex: 1;
+    background: var(--paper);
+    padding: 12px 14px;
+    overflow: auto;
+    max-height: 490px;
+    font-family: var(--mono);
+    font-size: 11.5px;
+    line-height: 1.55;
+    color: var(--ink);
+  }
+  .log-line {
+    padding: 3px 0;
+    border-bottom: 1px dashed var(--rule);
+    word-break: break-word;
+  }
+  .log-line:last-child { border-bottom: 0; }
+  .log-ts { color: var(--ink-3); margin-right: 8px; }
+  .log-lvl-INFO { color: var(--accent); font-weight: 600; margin-right: 8px; }
+  .log-lvl-WARNING { color: var(--warn); font-weight: 600; margin-right: 8px; }
+  .log-lvl-ERROR { color: var(--err); font-weight: 600; margin-right: 8px; }
+
+  /* Playbook Spec Blocks */
+  .spec-list { border: 1px solid var(--rule); background: var(--surface); }
+  .spec-step {
+    padding: 16px 18px;
+    border-bottom: 1px solid var(--rule);
+  }
+  .spec-step:last-child { border-bottom: 0; }
+  .spec-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 8px;
+  }
+  .spec-title {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .spec-num {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    color: var(--accent);
+    letter-spacing: 0.06em;
+  }
   code.cmd {
-    display: block; background: #070b12; border: 1px solid var(--border); border-radius: 8px;
-    padding: 10px 12px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
-    font-size: 12.5px; color: #7dd3fc; overflow-x: auto; white-space: pre;
+    display: block;
+    background: var(--surface-subtle);
+    border: 1px solid var(--rule);
+    padding: 10px 12px;
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--ink);
+    overflow-x: auto;
+    white-space: pre;
+    line-height: 1.5;
   }
-  .split-badge { padding: 2px 8px; border-radius: 6px; font-size: 11px; font-weight: 700; }
-  .split-train_pool { background: #082f49; color: #7dd3fc; }
-  .split-val { background: #2e1065; color: #c4b5fd; }
-  .split-golden_test { background: #291802; color: #fde68a; }
-  .sev-error { color: #fca5a5; font-weight: 700; }
-  .sev-warning { color: #fde68a; font-weight: 700; }
-  .sev-info { color: #7dd3fc; }
-  .muted { color: var(--muted); }
-  .mono { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+  .spec-note {
+    margin-top: 6px;
+    font-size: 12px;
+    color: var(--ink-2);
+  }
+
+  .empty-state {
+    padding: 28px 18px;
+    text-align: center;
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--ink-3);
+  }
+
+  @media (max-width: 920px) {
+    .shell { grid-template-columns: 1fr; }
+    aside.rail { position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--rule); }
+    .ledger-split { grid-template-columns: 1fr; }
+    .ledger-list { border-right: 0; border-bottom: 1px solid var(--rule); max-height: 220px; }
+  }
 </style>
 </head>
 <body>
-<header>
-  <div class="brand">
-    <h1>AutoLoop Control Tower</h1>
-    <span id="version-pill" class="pill accent">v-</span>
-    <span id="git-pill" class="pill">git: -</span>
-    <span id="cfg-pill" class="pill mono">cfg: -</span>
-  </div>
-  <div class="pills" id="dataset-pills"></div>
-</header>
-
-<nav>
-  <button class="active" data-tab="eda">1. Real KITTI EDA &amp; Split</button>
-  <button data-tab="qc">2. Auto-QC Inspector</button>
-  <button data-tab="runs">3. Runs &amp; JSONL Logs</button>
-  <button data-tab="playbook">4. Week 1 Playbook</button>
-</nav>
-
-<main>
-  <!-- TAB 1: EDA -->
-  <section id="tab-eda" class="tab active">
-    <div id="eda-warnings"></div>
-    <div class="grid" id="eda-kpis"></div>
-
-    <div class="section">
-      <div class="section-title">
-        <span>Split Balance (Sequence-Level Lock — Zero Leakage)</span>
-        <span id="yolo-badge" class="pill">YOLO Seed: -</span>
+<div class="shell">
+  <aside class="rail">
+    <div class="rail-brand">
+      <div class="brand-lockup">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <rect x="1.5" y="1.5" width="13" height="13" stroke="#111111" stroke-width="1.25"/>
+          <line x1="8" y1="1.5" x2="8" y2="14.5" stroke="#E4E4E0" stroke-width="1"/>
+          <line x1="1.5" y1="8" x2="14.5" y2="8" stroke="#E4E4E0" stroke-width="1"/>
+          <rect x="5.5" y="5.5" width="5" height="5" stroke="#0F52BA" stroke-width="1.25"/>
+        </svg>
+        <span>AUTOLOOP</span>
       </div>
-      <div class="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>Split</th>
-              <th class="num">Seqs</th>
-              <th class="num">Frames</th>
-              <th class="num">Share</th>
-              <th class="num">Objects</th>
-              <th class="num">Tracks</th>
-              <th class="num">Car</th>
-              <th class="num">Pedestrian</th>
-              <th class="num">Cyclist</th>
-              <th style="width:140px">Class Mix</th>
-              <th class="num">QC Flags</th>
-            </tr>
-          </thead>
-          <tbody id="split-tbody"></tbody>
-        </table>
-      </div>
+      <span id="version-tag" class="ver-tag">v—</span>
     </div>
 
-    <div class="section">
-      <div class="section-title"><span>Per-Sequence Breakdown (0000–0020)</span></div>
-      <div class="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>Seq</th>
-              <th>Split</th>
-              <th class="num">Total Frames</th>
-              <th class="num">Labeled</th>
-              <th class="num">Objects</th>
-              <th class="num">Tracks</th>
-              <th class="num">Car</th>
-              <th class="num">Ped</th>
-              <th class="num">Cyc</th>
-              <th class="num">Easy / Mod / Hard</th>
-              <th class="num">Far ≥35m</th>
-              <th class="num">QC Flags</th>
-            </tr>
-          </thead>
-          <tbody id="seq-tbody"></tbody>
-        </table>
-      </div>
-    </div>
-  </section>
+    <div class="rail-section-label">Workbench</div>
+    <nav class="rail-nav">
+      <button class="active" data-view="eda" data-idx="01" data-title="Dataset &amp; Split">
+        <span class="nav-idx">01</span><span>Dataset &amp; Split</span><span class="nav-cnt" id="cnt-eda">—</span>
+      </button>
+      <button data-view="qc" data-idx="02" data-title="Auto-QC Audit">
+        <span class="nav-idx">02</span><span>Auto-QC Audit</span><span class="nav-cnt" id="cnt-qc">—</span>
+      </button>
+      <button data-view="mining" data-idx="03" data-title="Mining Queue">
+        <span class="nav-idx">03</span><span>Mining Queue</span><span class="nav-cnt" id="cnt-mining">—</span>
+      </button>
+      <button data-view="runs" data-idx="04" data-title="Run Ledger">
+        <span class="nav-idx">04</span><span>Run Ledger</span><span class="nav-cnt" id="cnt-runs">—</span>
+      </button>
+      <button data-view="playbook" data-idx="05" data-title="Playbook">
+        <span class="nav-idx">05</span><span>Playbook</span><span class="nav-cnt">05</span>
+      </button>
+    </nav>
 
-  <!-- TAB 2: Auto-QC -->
-  <section id="tab-qc" class="tab">
-    <div id="qc-mode-banner" class="banner ok"></div>
-    <div class="grid" id="qc-rule-cards"></div>
-    <div class="section">
-      <div class="filters">
-        <select id="qc-filter-rule"><option value="">All Rules</option></select>
-        <select id="qc-filter-sev">
-          <option value="">All Severities</option>
-          <option value="error">error</option>
-          <option value="warning">warning</option>
-          <option value="info">info</option>
-        </select>
-        <input id="qc-filter-seq" type="text" placeholder="Filter seq (e.g. 0000)" />
-        <span id="qc-count-pill" class="pill">0 flags shown</span>
-      </div>
-      <div class="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>Seq</th>
-              <th class="num">Frame</th>
-              <th class="num">Track</th>
-              <th>Rule</th>
-              <th>Severity</th>
-              <th>Message</th>
-            </tr>
-          </thead>
-          <tbody id="qc-tbody"></tbody>
-        </table>
-      </div>
+    <div class="rail-readiness">
+      <div class="rail-section-label">KITTI Tracking</div>
+      <div id="readiness-list"></div>
     </div>
-  </section>
 
-  <!-- TAB 3: Runs & JSONL -->
-  <section id="tab-runs" class="tab">
-    <div class="runs-layout">
-      <div class="card" style="padding:0; overflow:hidden;">
-        <div style="padding:12px 14px; border-bottom:1px solid var(--border); display:flex; justify-content:space-between; align-items:center;">
-          <strong>Recent RunManifests</strong>
-          <button class="btn" id="refresh-btn">Refresh</button>
+    <div class="rail-footer">
+      <div class="meta-kv"><span>GIT</span><strong id="meta-git">—</strong></div>
+      <div class="meta-kv"><span>CFG</span><strong id="meta-cfg">—</strong></div>
+      <div class="meta-kv"><span>QC MODE</span><strong id="meta-qcmode">—</strong></div>
+      <button class="btn btn-full" id="refresh-btn">Refresh State</button>
+    </div>
+  </aside>
+
+  <div class="workbench">
+    <header class="topbar">
+      <div class="topbar-title">
+        <span class="idx" id="topbar-idx">01 /</span>
+        <h1 id="topbar-title">Dataset &amp; Split</h1>
+      </div>
+      <div class="topbar-right">
+        <span id="topbar-yolo">YOLO Seed: —</span>
+        <span id="topbar-updated">—</span>
+      </div>
+    </header>
+
+    <main class="canvas">
+      <!-- 01 DATASET & SPLIT -->
+      <section id="view-eda" class="view active">
+        <div id="eda-notice"></div>
+        <div class="telemetry" id="eda-telemetry"></div>
+
+        <div class="section">
+          <div class="sec-head">
+            <h2>01.1 / Split Integrity (Sequence-Level Lock)</h2>
+            <div class="legend">
+              <span class="legend-item"><span class="swatch" style="background:var(--cls-car)"></span>Car</span>
+              <span class="legend-item"><span class="swatch" style="background:var(--cls-ped)"></span>Pedestrian</span>
+              <span class="legend-item"><span class="swatch" style="background:var(--cls-cyc)"></span>Cyclist</span>
+            </div>
+          </div>
+          <div class="table-frame">
+            <table>
+              <thead>
+                <tr>
+                  <th>Split</th>
+                  <th class="num">Seqs</th>
+                  <th class="num">Frames</th>
+                  <th class="num">Share</th>
+                  <th class="num">Objects</th>
+                  <th class="num">Tracks</th>
+                  <th class="num">Car</th>
+                  <th class="num">Ped</th>
+                  <th class="num">Cyc</th>
+                  <th style="width:140px">Class Mix</th>
+                  <th class="num">QC Flags</th>
+                </tr>
+              </thead>
+              <tbody id="split-tbody"></tbody>
+            </table>
+          </div>
         </div>
-        <div id="runs-list" style="max-height:500px; overflow-y:auto;"></div>
-      </div>
-      <div class="card">
-        <div class="section-title" style="margin-top:0;">
-          <span id="selected-run-title">Select a run to inspect JSONL logs</span>
-          <span id="selected-run-status" class="pill">-</span>
-        </div>
-        <div id="selected-run-meta" class="sub" style="margin-bottom:10px;"></div>
-        <pre id="run-log-box" class="log-box">No run selected.</pre>
-      </div>
-    </div>
-  </section>
 
-  <!-- TAB 4: Week 1 Playbook -->
-  <section id="tab-playbook" class="tab">
-    <div class="cmd-card">
-      <div class="cmd-head"><strong>1. Download Full KITTI Tracking Images &amp; LiDAR (~49 GB total)</strong><button class="btn" data-copy="cmd-dl">Copy</button></div>
-      <code class="cmd" id="cmd-dl">uv run autoloop download-kitti --components image_2,velodyne --backend python --connections 8 --execute --extract
-# Or queue via AB Download Manager, then extract:
-uv run autoloop download-kitti --components image_2,velodyne --backend abdm --execute
-uv run autoloop download-kitti --components image_2,velodyne --extract-only</code>
-      <div class="sub">Supports IDM-style multi-threaded HTTP Range downloads (8 connections) or native AB Download Manager CLI queuing.</div>
-    </div>
-    <div class="cmd-card">
-      <div class="cmd-head"><strong>2. Re-run Full EDA + LiDAR-Enhanced Auto-QC</strong><button class="btn" data-copy="cmd-eda">Copy</button></div>
-      <code class="cmd" id="cmd-eda">uv run autoloop eda</code>
-      <div class="sub">Automatically upgrades qc_mode from metadata_only to full_lidar_and_metadata once velodyne/ is extracted.</div>
-    </div>
-    <div class="cmd-card">
-      <div class="cmd-head"><strong>3. Export 10% Seed YOLO11 Dataset (with images)</strong><button class="btn" data-copy="cmd-yolo">Copy</button></div>
-      <code class="cmd" id="cmd-yolo">uv run autoloop export-yolo --pool-fraction 0.10 --with-images --output-dir data/processed/yolo_seed10</code>
-      <div class="sub">Deterministic stride-diverse sampling across all 13 train_pool sequences plus full val &amp; locked golden_test.</div>
-    </div>
-    <div class="cmd-card">
-      <div class="cmd-head"><strong>4. Google Colab GPU Smoke Test &amp; Seed YOLO11s Training (T4)</strong><button class="btn" data-copy="cmd-colab">Copy</button></div>
-      <code class="cmd" id="cmd-colab">python training/colab/00_env_smoke_test.py --output env_report.json
+        <div class="section">
+          <div class="sec-head">
+            <h2>01.2 / Sequence Ledger (0000–0020)</h2>
+            <span class="legend" id="ignored-summary"></span>
+          </div>
+          <div class="table-frame">
+            <table>
+              <thead>
+                <tr>
+                  <th>Seq</th>
+                  <th>Split</th>
+                  <th class="num">Frames</th>
+                  <th class="num">Labeled</th>
+                  <th class="num">Objects</th>
+                  <th class="num">Tracks</th>
+                  <th class="num">Car</th>
+                  <th class="num">Ped</th>
+                  <th class="num">Cyc</th>
+                  <th class="num">Easy / Mod / Hard</th>
+                  <th class="num">Far ≥35m</th>
+                  <th class="num">QC Flags</th>
+                </tr>
+              </thead>
+              <tbody id="seq-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- 02 AUTO-QC AUDIT -->
+      <section id="view-qc" class="view">
+        <div id="qc-notice"></div>
+        <div class="telemetry" id="qc-telemetry"></div>
+
+        <div class="section">
+          <div class="filter-bar">
+            <select id="qc-filter-rule"><option value="">All rules</option></select>
+            <select id="qc-filter-sev">
+              <option value="">All severities</option>
+              <option value="error">error</option>
+              <option value="warning">warning</option>
+              <option value="info">info</option>
+            </select>
+            <input id="qc-filter-seq" type="text" placeholder="Seq (e.g. 0001)" />
+            <span class="filter-count" id="qc-count-label">0 flags shown</span>
+          </div>
+          <div class="table-frame">
+            <table>
+              <thead>
+                <tr>
+                  <th>Seq</th>
+                  <th class="num">Frame</th>
+                  <th class="num">Track</th>
+                  <th>Rule ID</th>
+                  <th>Severity</th>
+                  <th>Message</th>
+                </tr>
+              </thead>
+              <tbody id="qc-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- 03 MINING QUEUE -->
+      <section id="view-mining" class="view">
+        <div id="mining-notice"></div>
+        <div class="telemetry" id="mining-telemetry"></div>
+
+        <div class="section">
+          <div class="sec-head">
+            <h2>03.1 / Ranked Review-by-Exception Queue</h2>
+            <span class="legend" id="mining-sha"></span>
+          </div>
+          <div class="table-frame">
+            <table>
+              <thead>
+                <tr>
+                  <th class="num">Rank</th>
+                  <th>Seq / Frame</th>
+                  <th class="num">Composite</th>
+                  <th class="num">Uncertainty</th>
+                  <th class="num">LiDAR Anomaly</th>
+                  <th class="num">VLM Disagree</th>
+                  <th>VLM Gate</th>
+                  <th>Rationale</th>
+                </tr>
+              </thead>
+              <tbody id="mining-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- 04 RUN LEDGER -->
+      <section id="view-runs" class="view">
+        <div class="ledger-split">
+          <div class="ledger-list">
+            <div class="ledger-list-head">
+              <span>RunManifests</span>
+              <span id="runs-count-sub">0</span>
+            </div>
+            <div id="runs-list"></div>
+          </div>
+          <div class="ledger-detail">
+            <div class="ledger-detail-head">
+              <strong class="mono" id="selected-run-title">Select a run</strong>
+              <span id="selected-run-status" class="tag">—</span>
+            </div>
+            <div class="ledger-meta" id="selected-run-meta"></div>
+            <div class="log-well" id="run-log-box">
+              <div class="empty-state">Select a RunManifest from the left ledger.</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 05 PLAYBOOK -->
+      <section id="view-playbook" class="view">
+        <div class="spec-list">
+          <div class="spec-step">
+            <div class="spec-head">
+              <div class="spec-title"><span class="spec-num">STEP 01</span><span>Download KITTI Tracking Images &amp; LiDAR (~49 GB)</span></div>
+              <button class="btn" data-copy="cmd-dl">Copy</button>
+            </div>
+            <code class="cmd" id="cmd-dl">uv run autoloop download-kitti --components image_2,velodyne --backend python --connections 8 --execute --extract
+# Or queue via AB Download Manager:
+uv run autoloop download-kitti --components image_2,velodyne --backend abdm --execute</code>
+            <div class="spec-note">Resumable multi-threaded HTTP Range downloader (8x) or native ABDM CLI queue into data/kitti_tracking/_archives/.</div>
+          </div>
+
+          <div class="spec-step">
+            <div class="spec-head">
+              <div class="spec-title"><span class="spec-num">STEP 02</span><span>Extract Archives &amp; Upgrade Auto-QC to Full LiDAR Mode</span></div>
+              <button class="btn" data-copy="cmd-eda">Copy</button>
+            </div>
+            <code class="cmd" id="cmd-eda">uv run autoloop download-kitti --components image_2,velodyne --extract-only
+uv run autoloop eda</code>
+            <div class="spec-note">Wait until AB Download Manager reaches 100% on both archives before extracting. Refresh this workbench afterwards.</div>
+          </div>
+
+          <div class="spec-step">
+            <div class="spec-head">
+              <div class="spec-title"><span class="spec-num">STEP 03</span><span>Export 10% Seed YOLO11 Dataset (Sequence-Isolated)</span></div>
+              <button class="btn" data-copy="cmd-yolo">Copy</button>
+            </div>
+            <code class="cmd" id="cmd-yolo">uv run autoloop export-yolo --pool-fraction 0.10 --with-images --output-dir data/processed/yolo_seed10</code>
+            <div class="spec-note">Stride-diverse sampling across 13 train_pool sequences plus full val and locked golden_test.</div>
+          </div>
+
+          <div class="spec-step">
+            <div class="spec-head">
+              <div class="spec-title"><span class="spec-num">STEP 04</span><span>Train Stage 1 Seed YOLO11s on Google Colab (T4)</span></div>
+              <button class="btn" data-copy="cmd-train">Copy</button>
+            </div>
+            <code class="cmd" id="cmd-train">python training/colab/00_env_smoke_test.py --output env_report.json
 python training/colab/01_train_yolo11_seed.py --data-yaml /content/yolo_seed10/data.yaml --model yolo11s.pt --epochs 30 --imgsz 1280 --batch 16 --seed 42</code>
-      <div class="sub">Logs Val + Golden Test mAP@50/50-95 and prints a ready-to-paste row for EXPERIMENTS.md.</div>
-    </div>
-  </section>
-</main>
+            <div class="spec-note">Outputs seed_metrics.json and prints a ready-to-paste EXPERIMENTS.md row.</div>
+          </div>
+
+          <div class="spec-step">
+            <div class="spec-head">
+              <div class="spec-title"><span class="spec-num">STEP 05</span><span>Run Two-Stage Mining &amp; Gated Qwen2.5-VL Critic</span></div>
+              <button class="btn" data-copy="cmd-mine">Copy</button>
+            </div>
+            <code class="cmd" id="cmd-mine">uv run autoloop mine-demo
+# On Colab (runs ONLY on top 30% gated frames, ~70% CU savings):
+python training/colab/02_run_vlm_critic.py --stage1-gate stage1_gate.json --image-root /content/kitti_tracking/training/image_02 --output-jsonl vlm_critic_outputs.jsonl --model Qwen/Qwen2.5-VL-3B-Instruct</code>
+            <div class="spec-note">Append-safe JSONL output resumes automatically if a Colab session disconnects.</div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+</div>
 
 <script>
 let STATE = null;
 let ALL_QC_FLAGS = [];
 
 function esc(s) {
-  return String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+  return String(s ?? "").replace(/[&<>"']/g, c => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+  }[c]));
 }
 function fmtNum(n) { return (n ?? 0).toLocaleString("en-US"); }
+function fmtDec(n, d = 3) { return (n == null || Number.isNaN(Number(n))) ? "—" : Number(n).toFixed(d); }
 
-function switchTab(name) {
-  document.querySelectorAll("nav button").forEach(b => b.classList.toggle("active", b.dataset.tab === name));
-  document.querySelectorAll("main .tab").forEach(t => t.classList.toggle("active", t.id === "tab-" + name));
+function switchView(viewName) {
+  document.querySelectorAll("nav.rail-nav button").forEach(btn => {
+    const active = btn.dataset.view === viewName;
+    btn.classList.toggle("active", active);
+    if (active) {
+      document.getElementById("topbar-idx").textContent = btn.dataset.idx + " /";
+      document.getElementById("topbar-title").textContent = btn.dataset.title;
+    }
+  });
+  document.querySelectorAll("main.canvas .view").forEach(v => {
+    v.classList.toggle("active", v.id === "view-" + viewName);
+  });
 }
-document.querySelectorAll("nav button").forEach(b => b.addEventListener("click", () => switchTab(b.dataset.tab)));
+
+document.querySelectorAll("nav.rail-nav button").forEach(btn => {
+  btn.addEventListener("click", () => switchView(btn.dataset.view));
+});
 
 document.querySelectorAll("[data-copy]").forEach(btn => {
   btn.addEventListener("click", async () => {
     const el = document.getElementById(btn.dataset.copy);
     if (!el) return;
-    try { await navigator.clipboard.writeText(el.textContent); btn.textContent = "Copied!"; setTimeout(() => btn.textContent = "Copy", 1200); }
-    catch { btn.textContent = "Select manually"; }
+    try {
+      await navigator.clipboard.writeText(el.textContent);
+      btn.textContent = "Copied";
+      setTimeout(() => { btn.textContent = "Copy"; }, 1200);
+    } catch {
+      btn.textContent = "Select";
+    }
   });
 });
 
-function renderHeader(data) {
-  document.getElementById("version-pill").textContent = "v" + (data.version || "?");
-  const sha = (data.git_sha || "unknown").slice(0, 7);
-  const gitPill = document.getElementById("git-pill");
-  gitPill.textContent = "git: " + sha + (data.git_dirty ? "*" : "");
-  gitPill.className = "pill " + (data.git_dirty ? "warn" : "ok");
+function renderChrome(data) {
+  document.getElementById("version-tag").textContent = "v" + (data.version || "?");
+  const gitEl = document.getElementById("meta-git");
+  gitEl.textContent = (data.git_sha || "unknown").slice(0, 7) + (data.git_dirty ? "*" : "");
+  gitEl.className = data.git_dirty ? "dirty" : "";
 
-  const cfgSha = (data.config_sha256 && data.config_sha256.bundle_sha256) ? data.config_sha256.bundle_sha256.slice(0, 12) : "n/a";
-  document.getElementById("cfg-pill").textContent = "cfg: " + cfgSha;
+  const cfgSha = data.config_sha256 && data.config_sha256.bundle_sha256
+    ? data.config_sha256.bundle_sha256.slice(0, 12)
+    : "n/a";
+  document.getElementById("meta-cfg").textContent = cfgSha;
+  document.getElementById("meta-qcmode").textContent = (data.eda_summary && data.eda_summary.qc_mode) || "n/a";
 
   const counts = (data.dataset_layout && data.dataset_layout.counts) || {};
-  const pillsEl = document.getElementById("dataset-pills");
-  pillsEl.innerHTML = Object.entries(counts).map(([k, v]) => {
+  document.getElementById("readiness-list").innerHTML = Object.entries(counts).map(([k, v]) => {
     const ok = String(v).startsWith("21/21");
-    return `<span class="pill ${ok ? "ok" : "warn"}">${esc(k)}: ${esc(v)}</span>`;
+    return `<div class="readiness-row">
+      <span class="readiness-name"><span class="dot ${ok ? "ok" : "warn"}"></span>${esc(k)}</span>
+      <span class="readiness-val ${ok ? "ok" : ""}">${esc(v)}</span>
+    </div>`;
   }).join("");
+
+  const ym = data.yolo_manifest;
+  document.getElementById("topbar-yolo").textContent = (ym && ym.splits && ym.splits.train)
+    ? `YOLO Seed ${Math.round((ym.pool_fraction || 0) * 100)}%: ${fmtNum(ym.splits.train.frames)} fr / ${fmtNum(ym.splits.train.boxes)} box`
+    : "YOLO Seed: pending";
+  document.getElementById("topbar-updated").textContent =
+    new Date().toLocaleTimeString("en-GB", { hour12: false });
+
+  document.getElementById("cnt-eda").textContent = data.eda_summary ? fmtNum(data.eda_summary.totals.sequences) : "—";
+  document.getElementById("cnt-qc").textContent = data.eda_summary ? fmtNum(data.eda_summary.totals.qc_flags) : "—";
+  document.getElementById("cnt-mining").textContent = data.mining_queue ? fmtNum(data.mining_queue.selected_count) : "0";
+  document.getElementById("cnt-runs").textContent = fmtNum((data.recent_runs || []).length);
 }
 
 function renderEDA(data) {
   const eda = data.eda_summary;
-  const warnEl = document.getElementById("eda-warnings");
-  const kpiEl = document.getElementById("eda-kpis");
+  const noticeEl = document.getElementById("eda-notice");
+  const teleEl = document.getElementById("eda-telemetry");
   const splitBody = document.getElementById("split-tbody");
   const seqBody = document.getElementById("seq-tbody");
-
-  const ym = data.yolo_manifest;
-  const yBadge = document.getElementById("yolo-badge");
-  if (ym && ym.splits && ym.splits.train) {
-    yBadge.textContent = `YOLO Seed ${Math.round((ym.pool_fraction||0)*100)}%: ${fmtNum(ym.splits.train.frames)} train frames / ${fmtNum(ym.splits.train.boxes)} boxes`;
-    yBadge.className = "pill ok";
-  } else {
-    yBadge.textContent = "YOLO Seed: not exported";
-    yBadge.className = "pill";
-  }
+  const ignEl = document.getElementById("ignored-summary");
 
   if (!eda) {
-    warnEl.innerHTML = `<div class="banner">No real EDA summary found yet. Run <code>uv run autoloop eda</code> to populate real KITTI Tracking metrics.</div>`;
-    kpiEl.innerHTML = "";
+    noticeEl.innerHTML = `<div class="notice warn">No real EDA report found yet. Run <code>uv run autoloop eda</code>.</div>`;
+    teleEl.innerHTML = "";
     splitBody.innerHTML = "";
     seqBody.innerHTML = "";
     return;
   }
 
   if (eda.balance_warnings && eda.balance_warnings.length) {
-    warnEl.innerHTML = `<div class="banner"><strong>Split Balance Warnings:</strong><ul style="margin:6px 0 0 18px;padding:0;">${eda.balance_warnings.map(w => `<li>${esc(w)}</li>`).join("")}</ul></div>`;
+    noticeEl.innerHTML = `<div class="notice warn"><div><strong>Split Balance Warnings</strong><ul>${
+      eda.balance_warnings.map(w => `<li>${esc(w)}</li>`).join("")
+    }</ul></div></div>`;
   } else {
-    warnEl.innerHTML = `<div class="banner ok">All 3 sequence-level splits (train_pool / val / golden_test) pass balance checks with zero leakage.</div>`;
+    noticeEl.innerHTML = `<div class="notice"><span><strong>SPLIT LOCK OK</strong> — All 3 sequence-level splits (13 train_pool / 4 val / 4 golden_test) pass balance checks with zero frame leakage.</span><span class="tag tag-ok">DISJOINT</span></div>`;
   }
 
   const t = eda.totals || {};
-  const ignoredEntries = Object.entries(t.ignored_classes || {}).map(([k, v]) => `${k}: ${fmtNum(v)}`).join(" · ") || "none";
-  kpiEl.innerHTML = `
-    <div class="card"><h3>Sequences</h3><div class="kpi">${fmtNum(t.sequences)}</div><div class="sub">Disjoint 13 / 4 / 4 lock</div></div>
-    <div class="card"><h3>Total Frames</h3><div class="kpi">${fmtNum(t.total_frames)}</div><div class="sub">Exact count via oxts/</div></div>
-    <div class="card"><h3>Canonical Objects</h3><div class="kpi">${fmtNum(t.total_objects)}</div><div class="sub">Ignored: ${esc(ignoredEntries)}</div></div>
-    <div class="card"><h3>Unique Track IDs</h3><div class="kpi">${fmtNum(t.unique_tracks)}</div><div class="sub">Sum across sequences</div></div>
-    <div class="card"><h3>Auto-QC Flags</h3><div class="kpi">${fmtNum(t.qc_flags)}</div><div class="sub">Mode: ${esc(eda.qc_mode)}</div></div>
+  const ignoredPairs = Object.entries(t.ignored_classes || {}).map(([k, v]) => `${k}: ${fmtNum(v)}`).join(" · ");
+  ignEl.textContent = ignoredPairs ? `Ignored raw: ${ignoredPairs}` : "";
+
+  teleEl.innerHTML = `
+    <div class="tele-cell"><div class="tele-label">Sequences</div><div class="tele-val">${fmtNum(t.sequences)}</div><div class="tele-sub">KITTI Tracking 0000–0020</div></div>
+    <div class="tele-cell"><div class="tele-label">Total Frames</div><div class="tele-val">${fmtNum(t.total_frames)}</div><div class="tele-sub">Counted via oxts/</div></div>
+    <div class="tele-cell"><div class="tele-label">Canonical Objects</div><div class="tele-val">${fmtNum(t.total_objects)}</div><div class="tele-sub">car · pedestrian · cyclist</div></div>
+    <div class="tele-cell"><div class="tele-label">Unique Tracks</div><div class="tele-val">${fmtNum(t.unique_tracks)}</div><div class="tele-sub">Sum across 21 seqs</div></div>
+    <div class="tele-cell"><div class="tele-label">Auto-QC Flags</div><div class="tele-val accent">${fmtNum(t.qc_flags)}</div><div class="tele-sub">${esc(eda.qc_mode)}</div></div>
   `;
 
-  const splits = eda.by_split || {};
-  splitBody.innerHTML = Object.entries(splits).map(([name, s]) => {
+  splitBody.innerHTML = Object.entries(eda.by_split || {}).map(([name, s]) => {
     const c = s.class_counts || {};
     const tot = Math.max(1, s.total_objects || 0);
     const pCar = ((c.car || 0) / tot * 100).toFixed(1);
     const pPed = ((c.pedestrian || 0) / tot * 100).toFixed(1);
     const pCyc = ((c.cyclist || 0) / tot * 100).toFixed(1);
     return `<tr>
-      <td><span class="split-badge split-${esc(name)}">${esc(name)}</span></td>
+      <td><span class="tag tag-${esc(name)}">${esc(name)}</span></td>
       <td class="num">${s.sequences}</td>
       <td class="num">${fmtNum(s.total_frames)}</td>
       <td class="num">${s.frame_share_pct}%</td>
@@ -398,7 +1018,7 @@ function renderEDA(data) {
       <td class="num">${fmtNum(c.car)}</td>
       <td class="num">${fmtNum(c.pedestrian)}</td>
       <td class="num">${fmtNum(c.cyclist)}</td>
-      <td><div class="bar-bg" title="Car ${pCar}% / Ped ${pPed}% / Cyc ${pCyc}%"><div class="bar-car" style="width:${pCar}%"></div><div class="bar-ped" style="width:${pPed}%"></div><div class="bar-cyc" style="width:${pCyc}%"></div></div></td>
+      <td><div class="mix-bar" title="Car ${pCar}% · Ped ${pPed}% · Cyc ${pCyc}%"><div class="mix-car" style="width:${pCar}%"></div><div class="mix-ped" style="width:${pPed}%"></div><div class="mix-cyc" style="width:${pCyc}%"></div></div></td>
       <td class="num">${fmtNum(s.qc_flag_count)}</td>
     </tr>`;
   }).join("");
@@ -408,7 +1028,7 @@ function renderEDA(data) {
     const sl = q.slice_counts || {};
     return `<tr>
       <td class="mono"><strong>${esc(q.seq_id)}</strong></td>
-      <td><span class="split-badge split-${esc(q.split)}">${esc(q.split)}</span></td>
+      <td><span class="tag tag-${esc(q.split)}">${esc(q.split)}</span></td>
       <td class="num">${fmtNum(q.total_frames)}</td>
       <td class="num">${fmtNum(q.labeled_frames)}</td>
       <td class="num">${fmtNum(q.total_objects)}</td>
@@ -426,34 +1046,33 @@ function renderEDA(data) {
 function renderQC(data) {
   const eda = data.eda_summary;
   const fallback = data.qc_report;
-  const banner = document.getElementById("qc-mode-banner");
-  const ruleCards = document.getElementById("qc-rule-cards");
+  const noticeEl = document.getElementById("qc-notice");
+  const teleEl = document.getElementById("qc-telemetry");
   const ruleSelect = document.getElementById("qc-filter-rule");
 
   let byRule = {};
   if (eda && eda.qc_summary) {
     byRule = eda.qc_summary.by_rule || {};
     ALL_QC_FLAGS = eda.qc_flags_sample || [];
-    banner.className = "banner " + (eda.qc_mode === "full_lidar_and_metadata" ? "ok" : "");
-    banner.textContent = `QC source: Real KITTI Tracking (${eda.qc_mode}). Showing up to ${ALL_QC_FLAGS.length} sampled flags` + (eda.qc_flags_truncated ? " (truncated from full total)." : ".");
+    const isFull = eda.qc_mode === "full_lidar_and_metadata";
+    noticeEl.innerHTML = `<div class="notice ${isFull ? "" : "warn"}"><span>Source: <strong>Real KITTI Tracking</strong> (${esc(eda.qc_mode)}) — ${ALL_QC_FLAGS.length} sampled flags loaded${eda.qc_flags_truncated ? " (truncated)" : ""}.</span></div>`;
   } else if (fallback && fallback.summary) {
     byRule = fallback.summary.by_rule || {};
     ALL_QC_FLAGS = fallback.flags || [];
-    banner.className = "banner";
-    banner.textContent = "QC source: Fallback qc_report.json.";
+    noticeEl.innerHTML = `<div class="notice warn">Source: Fallback qc_report.json</div>`;
   } else {
     ALL_QC_FLAGS = [];
-    banner.className = "banner";
-    banner.textContent = "No QC flags loaded yet.";
+    noticeEl.innerHTML = `<div class="notice warn">No QC flags found.</div>`;
   }
 
-  ruleCards.innerHTML = Object.entries(byRule).map(([r, cnt]) =>
-    `<div class="card"><h3>${esc(r)}</h3><div class="kpi">${fmtNum(cnt)}</div></div>`
-  ).join("") || `<div class="card"><h3>Status</h3><div class="kpi">0 flags</div></div>`;
+  const ruleEntries = Object.entries(byRule);
+  teleEl.innerHTML = ruleEntries.length
+    ? ruleEntries.map(([r, cnt]) => `<div class="tele-cell"><div class="tele-label">${esc(r)}</div><div class="tele-val">${fmtNum(cnt)}</div><div class="tele-sub">Rule trigger count</div></div>`).join("")
+    : `<div class="tele-cell"><div class="tele-label">Flags</div><div class="tele-val">0</div><div class="tele-sub">Clean dataset</div></div>`;
 
-  const currentVal = ruleSelect.value;
-  ruleSelect.innerHTML = `<option value="">All Rules</option>` + Object.keys(byRule).map(r => `<option value="${esc(r)}">${esc(r)}</option>`).join("");
-  ruleSelect.value = currentVal;
+  const prevVal = ruleSelect.value;
+  ruleSelect.innerHTML = `<option value="">All rules</option>` + ruleEntries.map(([r]) => `<option value="${esc(r)}">${esc(r)}</option>`).join("");
+  ruleSelect.value = prevVal;
   applyQCFilters();
 }
 
@@ -467,41 +1086,79 @@ function applyQCFilters() {
     (!sev || f.severity === sev) &&
     (!seq || String(f.seq_id).includes(seq))
   );
-  document.getElementById("qc-count-pill").textContent = `${filtered.length} flags shown`;
+  document.getElementById("qc-count-label").textContent = `${filtered.length} flags shown`;
   document.getElementById("qc-tbody").innerHTML = filtered.slice(0, 300).map(f => `<tr>
     <td class="mono">${esc(f.seq_id)}</td>
     <td class="num">${f.frame_id}</td>
     <td class="num">${f.track_id}</td>
     <td class="mono">${esc(f.rule_id)}</td>
     <td class="sev-${esc(f.severity)}">${esc(f.severity)}</td>
-    <td>${esc(f.message)}</td>
-  </tr>`).join("");
+    <td class="wrap">${esc(f.message)}</td>
+  </tr>`).join("") || `<tr><td colspan="6" class="empty-state">No flags match current filters.</td></tr>`;
 }
 ["qc-filter-rule", "qc-filter-sev", "qc-filter-seq"].forEach(id => {
   document.getElementById(id).addEventListener("input", applyQCFilters);
 });
 
+function renderMining(data) {
+  const mq = data.mining_queue;
+  const noticeEl = document.getElementById("mining-notice");
+  const teleEl = document.getElementById("mining-telemetry");
+  const tbody = document.getElementById("mining-tbody");
+  const shaEl = document.getElementById("mining-sha");
+
+  if (!mq) {
+    noticeEl.innerHTML = `<div class="notice warn">No mining queue yet. Run <code>uv run autoloop mine-demo</code> to populate logs/runs/mining_queue.json.</div>`;
+    teleEl.innerHTML = "";
+    shaEl.textContent = "";
+    tbody.innerHTML = `<tr><td colspan="8" class="empty-state">No mining queue available.</td></tr>`;
+    return;
+  }
+
+  noticeEl.innerHTML = `<div class="notice"><span><strong>TWO-STAGE GATE ACTIVE</strong> — Stage 1 cheap filter (uncertainty + LiDAR anomaly) gates top suspicious frames for VLM Critic; acquisition enforces anti-leakage and temporal stride.</span><span class="tag tag-ok">SAVED ${esc(mq.vlm_savings_pct)}% VLM</span></div>`;
+  shaEl.textContent = `selection_sha256: ${(mq.selection_sha256 || "n/a").slice(0, 16)}`;
+
+  teleEl.innerHTML = `
+    <div class="tele-cell"><div class="tele-label">VLM Savings</div><div class="tele-val accent">${esc(mq.vlm_savings_pct)}%</div><div class="tele-sub">CU / token reduction</div></div>
+    <div class="tele-cell"><div class="tele-label">Selected Queue</div><div class="tele-val">${fmtNum(mq.selected_count)}</div><div class="tele-sub">Target K = ${fmtNum(mq.target_k)}</div></div>
+    <div class="tele-cell"><div class="tele-label">Candidates</div><div class="tele-val">${fmtNum(mq.total_candidates)}</div><div class="tele-sub">train_pool only</div></div>
+    <div class="tele-cell"><div class="tele-label">Min Stride</div><div class="tele-val">${fmtNum(mq.temporal_min_stride_frames)} fr</div><div class="tele-sub">Anti-redundancy spacing</div></div>
+  `;
+
+  tbody.innerHTML = (mq.queue || []).map((item, idx) => `<tr>
+    <td class="num">${String(idx + 1).padStart(2, "0")}</td>
+    <td class="mono"><strong>${esc(item.seq_id)}/${String(item.frame_id).padStart(6, "0")}</strong></td>
+    <td class="num"><strong>${fmtDec(item.composite_score)}</strong></td>
+    <td class="num">${fmtDec(item.uncertainty_score)}</td>
+    <td class="num">${fmtDec(item.lidar_anomaly_score)}</td>
+    <td class="num">${fmtDec(item.vlm_disagreement_score)}</td>
+    <td><span class="tag ${item.gated_for_vlm ? "tag-ok" : ""}">${item.gated_for_vlm ? "GATED" : "STAGE1"}</span></td>
+    <td class="wrap">${esc(item.rationale)}</td>
+  </tr>`).join("") || `<tr><td colspan="8" class="empty-state">Queue is empty.</td></tr>`;
+}
+
 function renderRuns(data) {
   const list = document.getElementById("runs-list");
   const runs = data.recent_runs || [];
+  document.getElementById("runs-count-sub").textContent = `${runs.length}`;
   if (!runs.length) {
-    list.innerHTML = `<div style="padding:14px;" class="muted">No RunManifests found.</div>`;
+    list.innerHTML = `<div class="empty-state">No RunManifests found.</div>`;
     return;
   }
   list.innerHTML = runs.map((r, i) => `
-    <div class="run-item ${i===0?'selected':''}" data-run-id="${esc(r.run_id)}">
-      <div style="display:flex;justify-content:space-between;align-items:center;">
-        <strong>${esc(r.command)}</strong>
-        <span class="pill ${r.status==='success'?'ok':'err'}">${esc(r.status)}</span>
+    <div class="run-row ${i === 0 ? "selected" : ""}" data-run-id="${esc(r.run_id)}">
+      <div class="run-row-top">
+        <span class="mono">${esc(r.command)}</span>
+        <span class="tag ${r.status === "success" ? "tag-ok" : "tag-err"}">${esc(r.status)}</span>
       </div>
-      <div class="mono muted" style="font-size:11px;">${esc(r.run_id)}</div>
-      <div class="muted" style="font-size:11px;">${r.duration_sec ?? "-"}s · git ${(r.git_sha||"").slice(0,7)}</div>
+      <div class="run-row-id">${esc(r.run_id)}</div>
+      <div class="run-row-id">${r.duration_sec ?? "—"}s · git ${(r.git_sha || "").slice(0, 7)}</div>
     </div>
   `).join("");
 
-  list.querySelectorAll(".run-item").forEach(el => {
+  list.querySelectorAll(".run-row").forEach(el => {
     el.addEventListener("click", () => {
-      list.querySelectorAll(".run-item").forEach(x => x.classList.remove("selected"));
+      list.querySelectorAll(".run-row").forEach(x => x.classList.remove("selected"));
       el.classList.add("selected");
       loadRunLog(el.dataset.runId);
     });
@@ -513,29 +1170,36 @@ async function loadRunLog(runId) {
   const run = (STATE?.recent_runs || []).find(r => r.run_id === runId);
   document.getElementById("selected-run-title").textContent = runId;
   const st = document.getElementById("selected-run-status");
-  st.textContent = run ? run.status : "-";
-  st.className = "pill " + (run?.status === "success" ? "ok" : "err");
+  st.textContent = run ? run.status : "—";
+  st.className = "tag " + (run?.status === "success" ? "tag-ok" : "tag-err");
   document.getElementById("selected-run-meta").textContent = run
-    ? `cmd=${run.command} | python=${run.python_version} | git=${(run.git_sha||"").slice(0,7)} (dirty=${run.git_dirty}) | cfg=${(run.config_sha256?.bundle_sha256||"n/a").slice(0,12)}`
+    ? `cmd=${run.command}  |  python=${run.python_version}  |  git=${(run.git_sha || "").slice(0, 7)} (dirty=${run.git_dirty})  |  cfg=${(run.config_sha256?.bundle_sha256 || "n/a").slice(0, 12)}`
     : "";
   const box = document.getElementById("run-log-box");
-  box.textContent = "Loading JSONL log...";
+  box.innerHTML = `<div class="empty-state">Loading JSONL log…</div>`;
   try {
     const res = await fetch(`/api/runs/${encodeURIComponent(runId)}/log`);
     if (!res.ok) throw new Error("HTTP " + res.status);
     const data = await res.json();
-    box.textContent = (data.lines || []).map(l => JSON.stringify(l)).join("\n") || "(empty log)";
+    const lines = data.lines || [];
+    box.innerHTML = lines.map(l => {
+      const ts = (l.timestamp_utc || "").slice(11, 19);
+      const lvl = l.level || "INFO";
+      const extra = l.extra && Object.keys(l.extra).length ? " " + JSON.stringify(l.extra) : "";
+      return `<div class="log-line"><span class="log-ts">${esc(ts)}</span><span class="log-lvl-${esc(lvl)}">${esc(lvl)}</span><span>${esc(l.message || "")}${esc(extra)}</span></div>`;
+    }).join("") || `<div class="empty-state">(empty log)</div>`;
   } catch (err) {
-    box.textContent = "Failed to load log: " + err;
+    box.innerHTML = `<div class="empty-state">Failed to load log: ${esc(err)}</div>`;
   }
 }
 
 async function refreshState() {
   const res = await fetch("/api/state");
   STATE = await res.json();
-  renderHeader(STATE);
+  renderChrome(STATE);
   renderEDA(STATE);
   renderQC(STATE);
+  renderMining(STATE);
   renderRuns(STATE);
 }
 document.getElementById("refresh-btn").addEventListener("click", refreshState);

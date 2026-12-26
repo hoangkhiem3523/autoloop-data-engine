@@ -121,6 +121,7 @@ autoloop-data-engine/
 ├── CHANGELOG.md                  # Keep a Changelog 1.1.0 release history
 ├── CONTRIBUTING.md               # Branching, Conventional Commits, PR & release checklist
 ├── DECISIONS.md                  # Architecture Decision Records (ADR-001 -> ADR-006)
+├── DESIGN.md                     # Industrial Technical Light UI spec & anti-slop ban list
 ├── EXPERIMENTS.md                # Single Source of Truth experiment log
 ├── LICENSE                       # MIT License
 ├── SECURITY.md                   # Public-data-only & zero-leak policy
