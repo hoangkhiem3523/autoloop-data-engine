@@ -23,6 +23,12 @@
 
 ---
 
+## Week 2 Prep · 2026-12-27 (Two-Stage Mining & Resumable Qwen2.5-VL Critic)
+- **Added:** `src/autoloop/mining/{stage1_filter,vlm_critic,acquisition}.py`, `training/colab/02_run_vlm_critic.py`, CLI `autoloop mine` / `autoloop mine-demo`, and `tests/test_mining.py`.
+- **Architecture:** Zero-CU local gate (uncertainty + LiDAR depth/foreground anomalies) gates top 30% frames for `Qwen2.5-VL` (~70% CU/token savings); acquisition enforces sequence-level anti-leakage and `min_stride >= 5`.
+
+---
+
 ## Session Log Template
 
 ### YYYY-MM-DD · Week X Day Y

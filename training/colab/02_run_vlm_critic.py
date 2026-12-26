@@ -1,0 +1,192 @@
+"""Resumable Google Colab runner for gated Qwen2.5-VL Critic inference.
+
+Processes ONLY frames marked ``gated_for_vlm=True`` in ``stage1_gate.json`` to cut
+Colab CU / token cost by ~70%. Append-safe JSONL output lets interrupted runs resume.
+
+Example on Colab (L4 recommended for 7B-4bit; T4 works smoothly for 3B):
+    !python training/colab/02_run_vlm_critic.py \
+        --stage1-gate stage1_gate.json \
+        --image-root /content/kitti_tracking/training/image_02 \
+        --output-jsonl vlm_critic_outputs.jsonl \
+        --model Qwen/Qwen2.5-VL-3B-Instruct
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+# Allow standalone execution from repo root or Colab
+_SRC_DIR = Path(__file__).resolve().parent.parent.parent / "src"
+if _SRC_DIR.is_dir() and str(_SRC_DIR) not in sys.path:
+    sys.path.insert(0, str(_SRC_DIR))
+
+from autoloop.core.schemas import Box2D  # noqa: E402
+from autoloop.mining.vlm_critic import (  # noqa: E402
+    build_vlm_critic_prompt,
+    compute_cross_modal_disagreement,
+    parse_vlm_response,
+)
+from autoloop.models.base import Detection2D  # noqa: E402
+
+
+def _load_completed_keys(jsonl_path: Path) -> set[tuple[str, int]]:
+    done: set[tuple[str, int]] = set()
+    if not jsonl_path.is_file():
+        return done
+    for line in jsonl_path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            obj = json.loads(line)
+            done.add((str(obj["seq_id"]), int(obj["frame_id"])))
+        except (KeyError, ValueError, json.JSONDecodeError):
+            continue
+    return done
+
+
+def _deserialize_dets(raw_list: list[dict[str, Any]]) -> list[Detection2D]:
+    dets: list[Detection2D] = []
+    for item in raw_list:
+        b = item["box2d"]
+        dets.append(
+            Detection2D(
+                canonical_class=str(item["canonical_class"]),
+                score=float(item.get("score", 0.5)),
+                box2d=Box2D(
+                    x1=float(b[0]), y1=float(b[1]), x2=float(b[2]), y2=float(b[3])
+                ),
+            )
+        )
+    return dets
+
+
+def _load_qwen_vl(model_name: str, load_in_4bit: bool):
+    import torch
+    from transformers import AutoProcessor, Qwen2_5_VLForConditionalGeneration
+
+    kwargs: dict[str, Any] = {"device_map": "auto"}
+    if load_in_4bit:
+        from transformers import BitsAndBytesConfig
+
+        kwargs["quantization_config"] = BitsAndBytesConfig(load_in_4bit=True)
+    else:
+        kwargs["torch_dtype"] = torch.float16 if torch.cuda.is_available() else torch.float32
+
+    model = Qwen2_5_VLForConditionalGeneration.from_pretrained(model_name, **kwargs)
+    processor = AutoProcessor.from_pretrained(model_name)
+    return model, processor
+
+
+def _infer_single_image(model: Any, processor: Any, image_path: Path, prompt: str) -> str:
+    from PIL import Image
+
+    img = Image.open(image_path).convert("RGB")
+    messages = [
+        {
+            "role": "user",
+            "content": [
+                {"type": "image", "image": img},
+                {"type": "text", "text": prompt},
+            ],
+        }
+    ]
+    text_prompt = processor.apply_chat_template(
+        messages, tokenize=False, add_generation_prompt=True
+    )
+    inputs = processor(text=[text_prompt], images=[img], return_tensors="pt").to(model.device)
+    output_ids = model.generate(**inputs, max_new_tokens=512, do_sample=False)
+    trimmed = output_ids[0][inputs["input_ids"].shape[1] :]
+    return processor.decode(trimmed, skip_special_tokens=True)
+
+
+def run_vlm_critic_job(
+    stage1_gate_path: Path,
+    image_root: Path,
+    output_jsonl: Path,
+    model_name: str = "Qwen/Qwen2.5-VL-3B-Instruct",
+    load_in_4bit: bool = False,
+    max_frames: int | None = None,
+    mock_offline: bool = False,
+    canonical_classes: list[str] | None = None,
+) -> dict[str, int]:
+    classes = canonical_classes or ["car", "pedestrian", "cyclist"]
+    gate = json.loads(stage1_gate_path.read_text(encoding="utf-8"))
+    gated = [r for r in gate.get("records", []) if r.get("gated_for_vlm")]
+    done = _load_completed_keys(output_jsonl)
+    pending = [r for r in gated if (str(r["seq_id"]), int(r["frame_id"])) not in done]
+    if max_frames is not None:
+        pending = pending[:max_frames]
+
+    prompt = build_vlm_critic_prompt(classes)
+    output_jsonl.parent.mkdir(parents=True, exist_ok=True)
+    model, processor = (None, None) if mock_offline else _load_qwen_vl(model_name, load_in_4bit)
+
+    processed = 0
+    with output_jsonl.open("a", encoding="utf-8") as fh:
+        for rec in pending:
+            seq_id = str(rec["seq_id"])
+            frame_id = int(rec["frame_id"])
+            img_path = image_root / seq_id / f"{frame_id:06d}.png"
+            img_w, img_h = int(rec.get("img_w", 1242)), int(rec.get("img_h", 375))
+            if mock_offline:
+                raw_text = "[]"
+            else:
+                raw_text = _infer_single_image(model, processor, img_path, prompt)
+
+            vlm_dets = parse_vlm_response(raw_text, img_w, img_h, classes)
+            student_dets = _deserialize_dets(rec.get("student_dets", []))
+            fb = compute_cross_modal_disagreement(frame_id, student_dets, vlm_dets)
+
+            out_row = {
+                "seq_id": seq_id,
+                "frame_id": frame_id,
+                "model": "mock-offline" if mock_offline else model_name,
+                "disagreement_score": fb.disagreement_score,
+                "rationale": fb.rationale,
+                "stats": fb.raw_response,
+                "vlm_boxes": [
+                    {
+                        "canonical_class": d.canonical_class,
+                        "score": d.score,
+                        "box2d": [d.box2d.x1, d.box2d.y1, d.box2d.x2, d.box2d.y2],
+                    }
+                    for d in vlm_dets
+                ],
+            }
+            fh.write(json.dumps(out_row, ensure_ascii=False) + "\n")
+            fh.flush()
+            processed += 1
+
+    return {"gated_total": len(gated), "skipped_existing": len(done), "processed": processed}
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Resumable gated Qwen2.5-VL Critic runner")
+    parser.add_argument("--stage1-gate", type=Path, required=True)
+    parser.add_argument("--image-root", type=Path, required=True)
+    parser.add_argument("--output-jsonl", type=Path, default=Path("vlm_critic_outputs.jsonl"))
+    parser.add_argument("--model", type=str, default="Qwen/Qwen2.5-VL-3B-Instruct")
+    parser.add_argument("--load-in-4bit", action="store_true")
+    parser.add_argument("--max-frames", type=int, default=None)
+    parser.add_argument("--mock-offline", action="store_true")
+    args = parser.parse_args()
+
+    stats = run_vlm_critic_job(
+        stage1_gate_path=args.stage1_gate,
+        image_root=args.image_root,
+        output_jsonl=args.output_jsonl,
+        model_name=args.model,
+        load_in_4bit=args.load_in_4bit,
+        max_frames=args.max_frames,
+        mock_offline=args.mock_offline,
+    )
+    print(json.dumps(stats, indent=2))
+
+
+if __name__ == "__main__":
+    main()

@@ -19,6 +19,7 @@ from rich.table import Table
 from autoloop import __version__
 from autoloop.config import load_project_config
 from autoloop.core.geometry import parse_kitti_calib
+from autoloop.core.schemas import Box2D
 from autoloop.core.splits import build_split_manifest, save_split_manifest
 from autoloop.data.download_kitti import download_kitti_tracking, verify_kitti_tracking_layout
 from autoloop.data.eda import run_kitti_eda
@@ -30,6 +31,14 @@ from autoloop.data.kitti_tracking import (
 )
 from autoloop.data.yolo_export import export_yolo_dataset
 from autoloop.logging_utils import RunContext, get_git_status
+from autoloop.mining.acquisition import select_active_learning_batch
+from autoloop.mining.stage1_filter import (
+    compute_frame_lidar_anomaly,
+    compute_frame_uncertainty,
+    run_stage1_gate,
+)
+from autoloop.mining.vlm_critic import compute_cross_modal_disagreement
+from autoloop.models.base import CriticFeedback, Detection2D
 from autoloop.qc.rules import run_sequence_qc, summarize_qc_flags
 from autoloop.ui.server import serve_dashboard
 
@@ -567,6 +576,289 @@ def export_yolo(
         console.print(
             f"[green]YOLO export OK[/green] — sha256={manifest['selection_sha256'][:16]}... "
             f"-> {manifest['data_yaml']}"
+        )
+
+
+def _load_vlm_feedback_jsonl(vlm_jsonl: Path) -> dict[tuple[str, int], CriticFeedback]:
+    feedback: dict[tuple[str, int], CriticFeedback] = {}
+    if not vlm_jsonl.is_file():
+        return feedback
+    for line in vlm_jsonl.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        row = json.loads(line)
+        seq_id = str(row["seq_id"])
+        frame_id = int(row["frame_id"])
+        vlm_boxes = [
+            Detection2D(
+                canonical_class=str(b["canonical_class"]),
+                score=float(b.get("score", 0.8)),
+                box2d=Box2D(
+                    x1=float(b["box2d"][0]),
+                    y1=float(b["box2d"][1]),
+                    x2=float(b["box2d"][2]),
+                    y2=float(b["box2d"][3]),
+                ),
+            )
+            for b in row.get("vlm_boxes", [])
+        ]
+        feedback[(seq_id, frame_id)] = CriticFeedback(
+            frame_id=frame_id,
+            proposed_boxes=vlm_boxes,
+            disagreement_score=float(row["disagreement_score"]),
+            rationale=str(row.get("rationale", "")),
+            raw_response=dict(row.get("stats", {})),
+        )
+    return feedback
+
+
+@app.command("mine-demo")
+def mine_demo(
+    output_dir: Annotated[Path, typer.Option("--output-dir")] = Path("data/synthetic/mining_demo"),
+    output_path: Annotated[Path, typer.Option("--output")] = Path("logs/runs/mining_queue.json"),
+    target_k: Annotated[int, typer.Option("--target-k", min=1, max=20)] = 4,
+    config_dir: Annotated[Path, typer.Option("--config-dir")] = Path("configs"),
+) -> None:
+    """Run an offline end-to-end 2-stage mining + simulated VLM critic smoke demo."""
+    cfg, sha_map = load_project_config(config_dir)
+    with RunContext(
+        command="mine-demo",
+        config_sha256=sha_map,
+        log_dir=cfg.logging.log_dir,
+        manifest_dir=cfg.logging.manifest_dir,
+        level=cfg.logging.level,
+        console_rich=cfg.logging.console_rich,
+        jsonl_enabled=cfg.logging.jsonl_enabled,
+        inputs={"output_dir": str(output_dir), "target_k": target_k},
+    ) as run:
+        root_dir = create_synthetic_kitti_tracking(
+            output_dir,
+            sequences=["0000", "0001"],
+            num_frames=12,
+            seed=cfg.active_learning.seed,
+            inject_defects=False,
+        )
+        ignore_set = set(cfg.dataset.ignore_classes)
+        frame_records: list[dict] = []
+        dets_by_key: dict[tuple[str, int], list[Detection2D]] = {}
+        gt_by_key: dict[tuple[str, int], list[Detection2D]] = {}
+
+        for seq_id in ("0000", "0001"):
+            calib = parse_kitti_calib(root_dir / "training" / "calib" / f"{seq_id}.txt")
+            frames, _ = parse_kitti_tracking_labels(
+                root_dir / "training" / "label_02" / f"{seq_id}.txt",
+                cfg.dataset.class_map,
+                ignore_set,
+            )
+            velo_dir = root_dir / "training" / "velodyne" / seq_id
+            for fid in sorted(frames.keys()):
+                pts_velo = load_velodyne_bin(velo_dir / f"{fid:06d}.bin")
+                gt_dets = [
+                    Detection2D(canonical_class=o.canonical_class, score=0.98, box2d=o.box2d)
+                    for o in frames[fid]
+                ]
+                # Simulate realistic student v0 failure modes on select frames
+                if seq_id == "0000" and fid == 3:
+                    # Missed car + uncertain remaining predictions
+                    student_dets = [
+                        Detection2D(
+                            canonical_class=d.canonical_class,
+                            score=0.48,
+                            box2d=d.box2d,
+                            class_probs={"car": 0.5, "pedestrian": 0.3, "cyclist": 0.2},
+                        )
+                        for d in gt_dets[1:]
+                    ]
+                elif seq_id == "0000" and fid == 9:
+                    # Ghost FP box with zero LiDAR points
+                    ghost = Detection2D(
+                        canonical_class="car",
+                        score=0.51,
+                        box2d=Box2D(x1=120.0, y1=100.0, x2=185.0, y2=150.0),
+                    )
+                    student_dets = [*gt_dets, ghost]
+                elif seq_id == "0001" and fid == 5:
+                    # Confused class/confidence on pedestrian
+                    student_dets = [
+                        Detection2D(
+                            canonical_class="car" if d.canonical_class == "pedestrian" else d.canonical_class,  # noqa: E501
+                            score=0.46,
+                            box2d=d.box2d,
+                            class_probs={"car": 0.45, "pedestrian": 0.45, "cyclist": 0.10},
+                        )
+                        for d in gt_dets
+                    ]
+                elif seq_id == "0001" and fid == 6:
+                    # Adjacent high-uncertainty frame (tests temporal stride >= 5)
+                    student_dets = [
+                        Detection2D(canonical_class=d.canonical_class, score=0.50, box2d=d.box2d)
+                        for d in gt_dets
+                    ]
+                else:
+                    student_dets = [
+                        Detection2D(canonical_class=d.canonical_class, score=0.94, box2d=d.box2d)
+                        for d in gt_dets
+                    ]
+
+                u_score = compute_frame_uncertainty(student_dets)
+                lidar_stats = compute_frame_lidar_anomaly(
+                    student_dets, pts_velo, calib, cfg.dataset.geometry, cfg.dataset.image_size
+                )
+                dets_by_key[(seq_id, fid)] = student_dets
+                gt_by_key[(seq_id, fid)] = gt_dets
+                frame_records.append(
+                    {
+                        "seq_id": seq_id,
+                        "frame_id": fid,
+                        "uncertainty_score": round(u_score, 4),
+                        "lidar_anomaly_score": lidar_stats["anomaly_score"],
+                        "lidar_details": lidar_stats,
+                    }
+                )
+
+        stage1_out = run_stage1_gate(frame_records, cfg.active_learning)
+        vlm_fb: dict[tuple[str, int], CriticFeedback] = {}
+        for rec in stage1_out["records"]:
+            if not rec["gated_for_vlm"]:
+                continue
+            key = (str(rec["seq_id"]), int(rec["frame_id"]))
+            vlm_fb[key] = compute_cross_modal_disagreement(
+                frame_id=key[1], student_dets=dets_by_key[key], vlm_dets=gt_by_key[key]
+            )
+
+        queue = select_active_learning_batch(
+            stage1_out, vlm_fb, cfg.active_learning, cfg.dataset, target_k=target_k
+        )
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        output_path.write_text(json.dumps(queue, indent=2), encoding="utf-8")
+
+        table = Table(
+            title=f"Mining Queue Demo — VLM Savings: {queue['vlm_savings_pct']}%"
+        )
+        table.add_column("Seq/Frame", style="cyan")
+        table.add_column("Composite", justify="right")
+        table.add_column("Uncert.", justify="right")
+        table.add_column("LiDAR", justify="right")
+        table.add_column("VLM Dis.", justify="right")
+        table.add_column("Rationale")
+        for item in queue["queue"]:
+            table.add_row(
+                f"{item['seq_id']}/{item['frame_id']:06d}",
+                f"{item['composite_score']:.3f}",
+                f"{item['uncertainty_score']:.3f}",
+                f"{item['lidar_anomaly_score']:.3f}",
+                f"{item['vlm_disagreement_score']:.3f}",
+                item["rationale"],
+            )
+        console.print(table)
+        console.print(
+            f"Gated {stage1_out['gated_count']}/{stage1_out['total_frames']} frames for VLM "
+            f"(saved {queue['vlm_savings_pct']}%) | sha256={queue['selection_sha256'][:16]}... "
+            f"-> {output_path}"
+        )
+
+        run.record_output("mining_queue", str(output_path))
+        run.record_metric("vlm_savings_pct", queue["vlm_savings_pct"])
+        run.record_metric("selected_count", queue["selected_count"])
+        run.record_metric("selection_sha256", queue["selection_sha256"])
+        run.log_event(
+            "mine_demo_completed",
+            vlm_savings_pct=queue["vlm_savings_pct"],
+            selected_count=queue["selected_count"],
+        )
+
+
+@app.command("mine")
+def mine(
+    stage1_inputs: Annotated[
+        Path, typer.Option("--stage1-inputs", help="JSON with student predictions per frame.")
+    ],
+    root_dir: Annotated[Path, typer.Option("--root-dir")] = Path("data/kitti_tracking"),
+    vlm_jsonl: Annotated[Path | None, typer.Option("--vlm-jsonl")] = None,
+    target_k: Annotated[int, typer.Option("--target-k", min=1)] = 50,
+    output_path: Annotated[Path, typer.Option("--output")] = Path("logs/runs/mining_queue.json"),
+    gate_out: Annotated[Path, typer.Option("--gate-out")] = Path("logs/runs/stage1_gate.json"),
+    config_dir: Annotated[Path, typer.Option("--config-dir")] = Path("configs"),
+) -> None:
+    """Score real student predictions, emit stage1_gate.json, and select AL mining batch."""
+    cfg, sha_map = load_project_config(config_dir)
+    raw_items = json.loads(stage1_inputs.read_text(encoding="utf-8"))
+    if not isinstance(raw_items, list):
+        raise typer.BadParameter("stage1_inputs JSON must be a list of frame prediction dicts.")
+
+    with RunContext(
+        command="mine",
+        config_sha256=sha_map,
+        log_dir=cfg.logging.log_dir,
+        manifest_dir=cfg.logging.manifest_dir,
+        level=cfg.logging.level,
+        console_rich=cfg.logging.console_rich,
+        jsonl_enabled=cfg.logging.jsonl_enabled,
+        inputs={"stage1_inputs": str(stage1_inputs), "target_k": target_k},
+    ) as run:
+        calib_cache: dict[str, object] = {}
+        frame_records: list[dict] = []
+        for entry in raw_items:
+            seq_id = str(entry["seq_id"])
+            fid = int(entry["frame_id"])
+            dets = [
+                Detection2D(
+                    canonical_class=str(d["canonical_class"]),
+                    score=float(d.get("score", 0.5)),
+                    box2d=Box2D(
+                        x1=float(d["box2d"][0]),
+                        y1=float(d["box2d"][1]),
+                        x2=float(d["box2d"][2]),
+                        y2=float(d["box2d"][3]),
+                    ),
+                    class_probs=dict(d.get("class_probs", {})),
+                )
+                for d in entry.get("student_dets", [])
+            ]
+            if seq_id not in calib_cache:
+                cpath = root_dir / "training" / "calib" / f"{seq_id}.txt"
+                calib_cache[seq_id] = parse_kitti_calib(cpath) if cpath.is_file() else None
+            bin_path = root_dir / "training" / "velodyne" / seq_id / f"{fid:06d}.bin"
+            pts = load_velodyne_bin(bin_path) if bin_path.is_file() else None
+            u_score = compute_frame_uncertainty(dets)
+            lidar_stats = compute_frame_lidar_anomaly(
+                dets,
+                pts,
+                calib_cache[seq_id],  # type: ignore[arg-type]
+                cfg.dataset.geometry,
+                cfg.dataset.image_size,
+            )
+            frame_records.append(
+                {
+                    "seq_id": seq_id,
+                    "frame_id": fid,
+                    "uncertainty_score": round(u_score, 4),
+                    "lidar_anomaly_score": lidar_stats["anomaly_score"],
+                    "lidar_details": lidar_stats,
+                    "student_dets": entry.get("student_dets", []),
+                }
+            )
+
+        stage1_out = run_stage1_gate(frame_records, cfg.active_learning)
+        gate_out.parent.mkdir(parents=True, exist_ok=True)
+        gate_out.write_text(json.dumps(stage1_out, indent=2), encoding="utf-8")
+
+        vlm_fb = _load_vlm_feedback_jsonl(vlm_jsonl) if vlm_jsonl else {}
+        queue = select_active_learning_batch(
+            stage1_out, vlm_fb, cfg.active_learning, cfg.dataset, target_k=target_k
+        )
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        output_path.write_text(json.dumps(queue, indent=2), encoding="utf-8")
+
+        run.record_output("stage1_gate", str(gate_out))
+        run.record_output("mining_queue", str(output_path))
+        run.record_metric("vlm_savings_pct", queue["vlm_savings_pct"])
+        run.record_metric("selected_count", queue["selected_count"])
+        run.log_event("mine_completed", selected=queue["selected_count"])
+        console.print(
+            f"[green]Mining OK[/green] — gated={stage1_out['gated_count']}/"
+            f"{stage1_out['total_frames']} (saved {queue['vlm_savings_pct']}% VLM) -> {output_path}"
         )
 
 

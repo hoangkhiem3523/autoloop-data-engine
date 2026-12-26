@@ -23,6 +23,10 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 - **Multi-Threaded & ABDM Downloader:** Added IDM-style concurrent HTTP Range downloading
   (`--backend python --connections 8`), native AB Download Manager CLI queuing (`--backend abdm`),
   and `--extract-only` post-download extraction.
+- **Week 2 Active Learning Mining & VLM Critic Stack:** Added `src/autoloop/mining/`
+  (`stage1_filter.py`, `vlm_critic.py`, `acquisition.py`), resumable Colab runner
+  `training/colab/02_run_vlm_critic.py`, CLI `autoloop mine` / `autoloop mine-demo`, and
+  `tests/test_mining.py` (strict anti-leakage, ~70% VLM compute gating, temporal stride diversity).
 
 <!-- Add upcoming changes under Added / Changed / Deprecated / Removed / Fixed / Security -->
 
