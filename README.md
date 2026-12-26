@@ -1,5 +1,11 @@
 # AutoLoop Data Engine
 
+![Version](https://img.shields.io/badge/version-v0.1.0-0EA5E9)
+![Python](https://img.shields.io/badge/python-3.11%2B-3776AB)
+![License](https://img.shields.io/badge/license-MIT-16A34A)
+![SemVer](https://img.shields.io/badge/SemVer-2.0.0-0F172A)
+![Changelog](https://img.shields.io/badge/changelog-Keep%20a%20Changelog-F59E0B)
+
 > **Closed-Loop Multimodal Data Engine for Autonomous Perception** — *2D + VLM → 3D LiDAR–Camera*
 
 AutoLoop is an end-to-end, config-driven **Data-Centric ↔ Model-Centric** pipeline built on public autonomous driving data (**KITTI Tracking** + **nuScenes v1.0-mini** OOD stress test). Instead of labeling every frame blindly, AutoLoop automatically mines the hardest 15–20% failure cases using **uncertainty**, **LiDAR depth consistency**, and a **gated VLM critic**, routes them to a fast **Review-by-Exception** tool, retrains the student detector across Active Learning rounds, validates slice-based regression gates, and benchmarks **ONNX FP16/INT8** deployment.
@@ -28,7 +34,8 @@ flowchart LR
 # 1. Install core + dev dependencies with uv
 uv sync --extra dev
 
-# 2. Check environment, configs, SHA-256 fingerprints, GPU & dataset status
+# 2. Check version & environment, configs, SHA-256 fingerprints, GPU & dataset status
+uv run autoloop version
 uv run autoloop doctor
 
 # 3. Validate strictly disjoint sequence-level split (13 / 4 / 4)
@@ -98,18 +105,24 @@ autoloop-data-engine/
 ├── eval/                         # (Stage 1 Wk4) Slice evaluation & regression gate
 ├── logs/                         # Runtime JSONL logs & RunManifest JSONs (gitignored)
 ├── notebooks/                    # Exploratory & ablation notebooks
+├── scripts/
+│   └── bump_version.py           # SemVer sync checker & automated bump tool
 ├── src/autoloop/
-│   ├── cli.py                    # Typer CLI (doctor, split, demo-synthetic, qc, download-kitti)
+│   ├── cli.py                    # Typer CLI (version, doctor, split, demo-synthetic, qc, download-kitti)
 │   ├── config.py                 # Pydantic validation + SHA-256 fingerprinting
 │   ├── logging_utils.py          # JsonlFormatter + RunContext + RunManifest
 │   ├── core/                     # schemas.py, geometry.py, splits.py
 │   ├── data/                     # kitti_tracking.py, download_kitti.py
 │   ├── qc/                       # rules.py (6 deterministic geometry & temporal QC rules)
 │   └── models/                   # base.py (swappable 2D, 3D, VLM adapter interfaces)
-├── tests/                        # Exhaustive pytest suite (geometry, splits, QC, logging, CLI)
+├── tests/                        # Exhaustive pytest suite (geometry, splits, QC, logging, CLI, release)
 ├── tool/                         # (Stage 1 Wk3 / Stage 2 Wk7) Review-by-Exception app
 ├── training/colab/               # Cloud GPU smoke test & training runners
+├── CHANGELOG.md                  # Keep a Changelog 1.1.0 release history
+├── CONTRIBUTING.md               # Branching, Conventional Commits, PR & release checklist
 ├── DECISIONS.md                  # Architecture Decision Records (ADR-001 -> ADR-006)
 ├── EXPERIMENTS.md                # Single Source of Truth experiment log
+├── LICENSE                       # MIT License
+├── SECURITY.md                   # Public-data-only & zero-leak policy
 └── pyproject.toml                # PEP 621 packaging & uv config
 ```

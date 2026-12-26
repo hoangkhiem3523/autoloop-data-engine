@@ -1,0 +1,44 @@
+# Changelog
+
+All notable changes to **AutoLoop Data Engine** are documented in this file.
+
+The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+<!-- Add upcoming changes under Added / Changed / Deprecated / Removed / Fixed / Security -->
+
+## [0.1.0] - 2026-12-27
+
+### Added
+- **Project Bootstrap & Packaging:** PEP 621 `pyproject.toml` with `uv.lock`, optional dependency
+  groups (`dev`, `train`, `api`), Ruff lint config, pytest config, and GitHub Actions CI.
+- **Frozen Configurations & Fingerprinting:** Validated YAML configs (`configs/dataset.yaml`,
+  `configs/active_learning.yaml`, `configs/logging.yaml`) with per-file and bundle SHA-256 digests.
+- **Structured Logging & Audit Trail:** `JsonlFormatter`, `RunContext`, and `RunManifest` recording
+  `git_sha`, `git_dirty`, `config_sha256`, platform, inputs, outputs, metrics, and errors.
+- **KITTI Geometry Core:** Dual-format calibration parser (`Tracking` and `Object`), round-trip
+  `velo <-> cam_rect <-> image` transforms, bottom-center `Box3D` corners (`+Y` down), rotated
+  point-in-box filtering with adaptive ground cut, and LiDAR depth consistency analysis.
+- **Sequence-Level Split & Diversity Sampling:** Disjoint `13 / 4 / 4` KITTI Tracking split lock
+  (`train_pool` / `val` / `golden_test`) and stride-aware frame sampling.
+- **Data Loader, Resumable Downloader & Synthetic Fixture:** Official KITTI Tracking HTTP Range
+  downloader, layout verifier, label parser with ignored-class audit, slice tagger, and offline
+  synthetic fixture with planted defects.
+- **Auto-QC Rules:** 6 deterministic rules (`QC_DEGENERATE_2D`, `QC_EMPTY_LIDAR_2D`,
+  `QC_DEPTH_NOISY`, `QC_PROJ_3D_2D_MISMATCH`, `QC_TEMPORAL_TELEPORT`, `QC_TEMPORAL_SIZE_JITTER`).
+- **Model Adapters & CLI:** Abstract `BaseDetector2D`, `BaseDetector3D`, and `BaseVLMCritic`
+  interfaces plus `autoloop` CLI (`doctor`, `split`, `demo-synthetic`, `qc`, `download-kitti`,
+  `version`, `--version`).
+- **Cloud Smoke Test & Docs:** `training/colab/00_env_smoke_test.py`, `README.md`, `DECISIONS.md`
+  (`ADR-001`–`ADR-006`), `EXPERIMENTS.md`, `docs/master_plan.md`, `docs/data_contract.md`, and
+  `docs/logs/dev_log.md`.
+- **Governance & Release Tooling:** `LICENSE` (MIT), `CONTRIBUTING.md`, `SECURITY.md`, PR template,
+  `scripts/bump_version.py` SemVer sync/bump utility, and CI version-sync check.
+- **Automated Tests:** Pytest suite verifying geometry invariants, split leakage guards, Auto-QC
+  defect detection, config hashing, JSONL/manifest logging, CLI commands, and SemVer sync.
+
+### Security
+- Enforced public-data-only policy (`KITTI Tracking`, `nuScenes v1.0-mini`) and strict zero-leak
+  `.gitignore` blocking datasets, weights, secrets, and runtime logs.

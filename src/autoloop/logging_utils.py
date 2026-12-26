@@ -92,7 +92,7 @@ class RunManifest(BaseModel):
     error: str | None = None
 
 
-def _get_git_status() -> tuple[str, bool | None]:
+def get_git_status() -> tuple[str, bool | None]:
     """Return current (git_sha, is_dirty), degrading gracefully outside git repos."""
     try:
         sha = subprocess.check_output(
@@ -114,6 +114,9 @@ def _get_git_status() -> tuple[str, bool | None]:
         return sha, bool(status_out)
     except Exception:
         return sha, None
+
+
+_get_git_status = get_git_status
 
 
 def _utc_now() -> datetime:

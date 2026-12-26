@@ -27,7 +27,7 @@ from autoloop.data.kitti_tracking import (
     parse_kitti_tracking_labels,
     tag_object_slices,
 )
-from autoloop.logging_utils import RunContext
+from autoloop.logging_utils import RunContext, get_git_status
 from autoloop.qc.rules import run_sequence_qc, summarize_qc_flags
 
 app = typer.Typer(
@@ -36,6 +36,61 @@ app = typer.Typer(
     no_args_is_help=True,
 )
 console = Console()
+
+
+def _version_callback(value: bool) -> None:
+    if value:
+        typer.echo(f"autoloop-data-engine v{__version__}")
+        raise typer.Exit()
+
+
+@app.callback(invoke_without_command=True)
+def main_callback(
+    version: Annotated[
+        bool,
+        typer.Option(
+            "--version",
+            "-V",
+            callback=_version_callback,
+            is_eager=True,
+            help="Show package version and exit.",
+        ),
+    ] = False,
+) -> None:
+    """Global options for AutoLoop CLI."""
+
+
+@app.command()
+def version(
+    as_json: Annotated[
+        bool, typer.Option("--json", help="Emit machine-readable JSON version metadata.")
+    ] = False,
+    config_dir: Annotated[Path, typer.Option("--config-dir")] = Path("configs"),
+) -> None:
+    """Print package version, git commit state, and config bundle SHA-256."""
+    git_sha, git_dirty = get_git_status()
+    bundle_sha: str | None = None
+    if config_dir.is_dir():
+        try:
+            _, sha_map = load_project_config(config_dir)
+            bundle_sha = sha_map["bundle_sha256"]
+        except Exception:
+            bundle_sha = None
+
+    payload = {
+        "name": "autoloop-data-engine",
+        "version": __version__,
+        "git_sha": git_sha,
+        "git_dirty": git_dirty,
+        "config_bundle_sha256": bundle_sha,
+    }
+    if as_json:
+        typer.echo(json.dumps(payload))
+        return
+
+    typer.echo(f"autoloop-data-engine v{__version__}")
+    typer.echo(f"git_sha: {git_sha} (dirty={git_dirty})")
+    typer.echo(f"config_bundle_sha256: {bundle_sha or 'unavailable'}")
 
 
 def _probe_gpu() -> str:

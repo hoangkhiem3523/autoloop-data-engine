@@ -11,6 +11,12 @@
 
 ---
 
+## Milestone 0.1 · 2026-12-27 (Release Hygiene, Changelog & Governance)
+- **Added:** `CHANGELOG.md` (Keep a Changelog 1.1.0), `scripts/bump_version.py` (SemVer sync & automated bump), `autoloop --version` / `autoloop version [--json]`, `LICENSE` (MIT), `CONTRIBUTING.md`, `SECURITY.md`, `.github/PULL_REQUEST_TEMPLATE.md`, CI version-sync check, and release unit tests.
+- **Tag:** Annotated Git tag `v0.1.0`.
+
+---
+
 ## Session Log Template
 
 ### YYYY-MM-DD · Week X Day Y
