@@ -79,3 +79,34 @@ Follow-up adversarial audit covering `src/autoloop/decision/`, `configs/decision
 | R2-13 | LOW | Missing hex `policy_sha256` requirement for `auto_policy`; silent corrupt ledger skip | FIXED (`model_validator` in `store.py`; warning log in `decision/ledger.py`) |
 | R2-14 | LOW | Empty `Host` allowed; non-constant-time CSRF comparison | FIXED (strict non-empty `Host`; `hmac.compare_digest`) |
 | R2-15 | LOW | `inf×` formatting & duplicate zero-count skew warning in `eda.py` | FIXED (explicit zero-train / zero-eval guards) |
+
+---
+
+## Round 3 Red-Team Audit — Inference, nuScenes OOD, SEA & Mining (`R3-01`..`R3-14`)
+
+Follow-up adversarial audit covering `src/autoloop/eval/{yolo_infer,nuscenes_ood}.py`, `src/autoloop/data/sea_motorbike.py`, `src/autoloop/mining/acquisition.py`, and `src/autoloop/cli.py`.
+
+| Severity | Total | Fixed |
+|---|---:|---:|
+| CRITICAL | 0 | 0 |
+| HIGH | 5 | 5 |
+| MEDIUM | 6 | 6 |
+| LOW | 3 | 3 |
+| **Total** | **14** | **14** |
+
+| ID | Severity | Summary | Status |
+|---|---|---|---|
+| R3-01 | HIGH | Missing `model.names` validation allowed silent class permutation (e.g. COCO `yolo11s.pt`) | FIXED (`validate_model_class_names` in `yolo_infer.py` & `nuscenes_ood.py`) |
+| R3-02 | HIGH | `domain_shift` compared macro mAP over unequal class counts & defaulted missing conds to `0.0` | FIXED (`_shared_class_delta` over class intersection, returns `None` if absent) |
+| R3-03 | HIGH | Riderless bikes mapped to KITTI `cyclist`; `truck_bus` ignored via IoU instead of IoA | FIXED (`attribute.json` `cycle.without_rider` ignore; `truck_bus` via `ioa_ignore_by_cls`) |
+| R3-04 | HIGH | Unencoded HF `filename` allowed URL injection; direct write poisoned cache on disconnect | FIXED (`^[A-Za-z0-9_./-]+\Z` regex + atomic `.part` download) |
+| R3-05 | HIGH | `mine` wrote `stage1_gate.json` before `train_pool` check & lacked `--prev-manifest`; `predict-yolo` allowed `golden_test --format mine` | FIXED (fail-closed upfront allowlist, per-seq image size, `--prev-manifest`, CLI guard) |
+| R3-06 | MEDIUM | `2 px` nuScenes border slivers kept in GT; global 6-cam visibility caveat undocumented | FIXED (`min_box_width_px = 12.0` + explicit `ignored_note`) |
+| R3-07 | MEDIUM | Unvalidated `version` & `sd["filename"]` path containment in `nuscenes_ood.py` | FIXED (`_SAFE_VERSION_RE` + `is_relative_to(root_resolved)`) |
+| R3-08 | MEDIUM | `acquisition.py` lacked `math.isfinite` guard and `(seq_id, frame_id)` deduplication | FIXED (clamped finite scores + dedup keeping highest score) |
+| R3-09 | MEDIUM | `format_ultralytics_boxes` did not reject `NaN`/`Inf` coords/confidence | FIXED (`math.isfinite` check + clamp `[0, 1]`) |
+| R3-10 | MEDIUM | `two-wheeler` missing from `SEA_TAXONOMY_MAP` (hyphens not normalized) | FIXED (`replace("-", "_")` + explicit `2-wheeler`/`3-wheeler`/`4-wheeler` aliases) |
+| R3-11 | MEDIUM | HF download lacked `Content-Length` pre-check and `https://` redirect guard | FIXED (verified `resp.geturl().startswith("https://")` + `Content-Length` check) |
+| R3-12 | LOW | `vlm_status == "missing"` sets `dis_for_composite = 0.0` | ACKNOWLEDGED (explicitly marked `vlm_status="missing"` so Decision Agent fails closed) |
+| R3-13 | LOW | CLI `--device 0` default assumes CUDA | ACKNOWLEDGED (document `--device cpu` fallback) |
+| R3-14 | LOW | Flat list-of-box-dicts in `audit_coco_sea_annotations` returned `0` annotations | FIXED (detects flat box mode cleanly) |

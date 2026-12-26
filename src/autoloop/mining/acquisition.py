@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 from autoloop.config import ActiveLearningConfig, DatasetConfig, compute_dict_sha256
@@ -15,6 +16,8 @@ def select_active_learning_batch(
     dataset_cfg: DatasetConfig,
     target_k: int,
     already_selected: set[tuple[str, int]] | None = None,
+    source: str = "real",
+    round_id: str | None = None,
 ) -> dict[str, Any]:
     """Select top-K informative & temporally diverse frames strictly from train_pool.
 
@@ -25,7 +28,7 @@ def select_active_learning_batch(
     w = al_cfg.scoring_weights
     min_stride = al_cfg.temporal_min_stride_frames
 
-    candidates: list[dict[str, Any]] = []
+    candidates_by_key: dict[tuple[str, int], dict[str, Any]] = {}
     for rec in stage1_output.get("records", []):
         seq_id = str(rec["seq_id"]).strip()
         frame_id = int(rec["frame_id"])
@@ -37,14 +40,21 @@ def select_active_learning_batch(
         if (seq_id, frame_id) in excluded:
             continue
 
-        u = float(rec.get("uncertainty_score", 0.0))
-        lidar_s = float(rec.get("lidar_anomaly_score", 0.0))
+        u_raw = float(rec.get("uncertainty_score", 0.0))
+        l_raw = float(rec.get("lidar_anomaly_score", 0.0))
+        if not (math.isfinite(u_raw) and math.isfinite(l_raw)):
+            continue
+        u = min(1.0, max(0.0, u_raw))
+        lidar_s = min(1.0, max(0.0, l_raw))
         fb = vlm_feedback.get((seq_id, frame_id))
         gated = bool(rec.get("gated_for_vlm", False))
         if fb is not None:
+            d_raw = float(fb.disagreement_score)
+            if not math.isfinite(d_raw):
+                continue
             vlm_status = "evaluated"
-            dis_score: float | None = round(float(fb.disagreement_score), 4)
-            dis_for_composite = float(fb.disagreement_score)
+            dis_score: float | None = round(min(1.0, max(0.0, d_raw)), 4)
+            dis_for_composite = float(dis_score)
             rationale = fb.rationale
         elif gated:
             vlm_status = "missing"
@@ -62,20 +72,22 @@ def select_active_learning_batch(
             + w.vlm_disagreement * dis_for_composite,
             6,
         )
-        candidates.append(
-            {
-                "seq_id": seq_id,
-                "frame_id": frame_id,
-                "composite_score": composite,
-                "uncertainty_score": round(u, 4),
-                "lidar_anomaly_score": round(lidar_s, 4),
-                "vlm_disagreement_score": dis_score,
-                "vlm_status": vlm_status,
-                "gated_for_vlm": gated,
-                "rationale": rationale,
-            }
-        )
+        item = {
+            "seq_id": seq_id,
+            "frame_id": frame_id,
+            "composite_score": composite,
+            "uncertainty_score": round(u, 4),
+            "lidar_anomaly_score": round(lidar_s, 4),
+            "vlm_disagreement_score": dis_score,
+            "vlm_status": vlm_status,
+            "gated_for_vlm": gated,
+            "rationale": rationale,
+        }
+        prev = candidates_by_key.get((seq_id, frame_id))
+        if prev is None or item["composite_score"] > prev["composite_score"]:
+            candidates_by_key[(seq_id, frame_id)] = item
 
+    candidates = list(candidates_by_key.values())
     candidates.sort(key=lambda r: (-r["composite_score"], r["seq_id"], r["frame_id"]))
 
     chosen: list[dict[str, Any]] = []
@@ -108,7 +120,8 @@ def select_active_learning_batch(
     for seq_id in selection_keys:
         selection_keys[seq_id].sort()
 
-    return {
+    result: dict[str, Any] = {
+        "source": source,
         "total_candidates": len(candidates),
         "selected_count": len(chosen),
         "target_k": target_k,
@@ -118,3 +131,6 @@ def select_active_learning_batch(
         "selected_frames": selection_keys,
         "queue": chosen,
     }
+    if round_id is not None:
+        result["round_id"] = round_id
+    return result

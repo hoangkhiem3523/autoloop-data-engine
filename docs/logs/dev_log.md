@@ -60,6 +60,22 @@
 
 ---
 
+## Stage 1 Local RTX 3050 GPU Push · 2026-12-27 (Full AL Loop, ONNX, `nuScenes` OOD, 21-Seq 4D, SEA)
+- **GPU Stack:** Installed `torch 2.6.0+cu124`, `ultralytics 8.4.261`, `onnx 1.24.0`, `onnxruntime-gpu 1.26.0` on local RTX 3050 Laptop (4 GB VRAM); `runs/` gitignored.
+- **5 Controlled `YOLO11s` Runs (`imgsz=640, epochs=20, batch=8, seed=42, 0 CU`):**
+  - `seed10` (10%, 455 fr): `val 0.5004` / `test 0.6303` (`easy 0.7587`, `cyc 0.4887`).
+  - `r2_rand` (20%, 911 fr): `val 0.5313` / `test 0.6466` (`easy 0.7640`, `cyc 0.4772`).
+  - **`r2_al` (20%, 911 fr — Champion):** `val 0.5257` / **`test 0.6479`** (`easy 0.7816`, `small 0.2555`, `far 0.2217`, `cyc 0.5015`).
+  - `r3_rand` (30%, 1,366 fr): `val 0.4824` / `test 0.6269` (gate FAIL `-0.0181`).
+  - `r3_al` (30%, 1,366 fr): **`val 0.5344`** (`cyc 0.2824` = `2.48×` random) / `test 0.5956` (gate FAIL `-0.0474` -> `ROLLBACK` caught cleanly!).
+- **ONNX Benchmark (`r2_al`, `CPUExecutionProvider`):** FP32 `36.09 MB`, `mAP50=0.6432`, `50.77 ms` (`19.70 FPS`); Dynamic INT8 `9.33 MB` (`3.87×` smaller), `mAP50=0.6402`, `101.20 ms` (`9.88 FPS`).
+- **`nuScenes v1.0-mini` OOD (`404` `CAM_FRONT` keyframes):** `r2_al` jumped `+0.0900` on Day (`0.3517` vs `seed10 0.2617`) but collapsed at Night (`0.0040`, `Δ=-0.3476`).
+- **21/21 4D Offboard (`840` tracks):** `422` static / `418` dynamic, sparse rescue `207/346 (59.83%)`, density `4.01×`, jitter `0.0825 -> 0.0075 m (-90.9%)`.
+- **SEA Audit:** `visaitech/vehicle-mixed-traffic-detection` (`293` label files, `0` malformed) = **`57.04%` two-wheeler** (~13× KITTI). (`thirdeyelabs/indian-road-dataset` verified HTTP 401 gated.)
+- **Round 3 Red-Team Audit:** All `14` items (`R3-01`..`R3-14`, `0` CRITICAL) resolved/acknowledged in [`docs/logs/red_team_audit.md`](red_team_audit.md).
+
+---
+
 ## Session Log Template
 
 ### YYYY-MM-DD · Week X Day Y

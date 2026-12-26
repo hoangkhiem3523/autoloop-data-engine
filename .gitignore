@@ -22,6 +22,7 @@ data/synthetic/
 
 weights/
 checkpoints/
+runs/
 *.pt
 *.pth
 *.onnx

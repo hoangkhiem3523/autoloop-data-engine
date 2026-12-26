@@ -22,7 +22,7 @@ from autoloop.core.geometry import parse_kitti_calib
 from autoloop.core.schemas import Box2D
 from autoloop.core.splits import build_split_manifest, save_split_manifest
 from autoloop.data.download_kitti import download_kitti_tracking, verify_kitti_tracking_layout
-from autoloop.data.eda import run_kitti_eda
+from autoloop.data.eda import resolve_sequence_image_size, run_kitti_eda
 from autoloop.data.kitti_tracking import (
     create_synthetic_kitti_tracking,
     load_velodyne_bin,
@@ -40,12 +40,14 @@ from autoloop.decision.engine import (
 )
 from autoloop.decision.ledger import append_decision_record
 from autoloop.decision.models import DecisionRecord
+from autoloop.eval.nuscenes_ood import evaluate_nuscenes_ood
 from autoloop.eval.onnx_bench import benchmark_onnx_model
 from autoloop.eval.slice_eval import (
     check_regression_gate,
     evaluate_predictions_by_slice,
     load_predictions_json,
 )
+from autoloop.eval.yolo_infer import run_yolo_inference_on_split
 from autoloop.logging_utils import RunContext, get_git_status
 from autoloop.mining.acquisition import select_active_learning_batch
 from autoloop.mining.stage1_filter import (
@@ -745,7 +747,12 @@ def mine_demo(
             )
 
         queue = select_active_learning_batch(
-            stage1_out, vlm_fb, cfg.active_learning, cfg.dataset, target_k=target_k
+            stage1_out,
+            vlm_fb,
+            cfg.active_learning,
+            cfg.dataset,
+            target_k=target_k,
+            source="synthetic_demo",
         )
         output_path.parent.mkdir(parents=True, exist_ok=True)
         output_path.write_text(json.dumps(queue, indent=2), encoding="utf-8")
@@ -798,6 +805,8 @@ def mine(
     root_dir: Annotated[Path, typer.Option("--root-dir")] = Path("data/kitti_tracking"),
     vlm_jsonl: Annotated[Path | None, typer.Option("--vlm-jsonl")] = None,
     target_k: Annotated[int, typer.Option("--target-k", min=1)] = 50,
+    round_id: Annotated[str | None, typer.Option("--round-id")] = None,
+    prev_manifest: Annotated[Path | None, typer.Option("--prev-manifest")] = None,
     output_path: Annotated[Path, typer.Option("--output")] = Path("logs/runs/mining_queue.json"),
     gate_out: Annotated[Path, typer.Option("--gate-out")] = Path("logs/runs/stage1_gate.json"),
     config_dir: Annotated[Path, typer.Option("--config-dir")] = Path("configs"),
@@ -807,6 +816,23 @@ def mine(
     raw_items = json.loads(stage1_inputs.read_text(encoding="utf-8"))
     if not isinstance(raw_items, list):
         raise typer.BadParameter("stage1_inputs JSON must be a list of frame prediction dicts.")
+
+    allowed_pool = set(cfg.dataset.sequence_split.train_pool)
+    for entry in raw_items:
+        s_id = str(entry.get("seq_id", "")).strip()
+        if s_id not in allowed_pool:
+            raise typer.BadParameter(
+                f"DATA LEAKAGE BLOCKED in stage1_inputs: sequence '{s_id}' is not in train_pool"
+            )
+
+    already_selected: set[tuple[str, int]] = set()
+    if prev_manifest is not None:
+        if not prev_manifest.is_file():
+            raise typer.BadParameter(f"--prev-manifest not found: {prev_manifest}")
+        pm_data = json.loads(prev_manifest.read_text(encoding="utf-8"))
+        for s_id, fids in (pm_data.get("selected_frames") or {}).get("train", {}).items():
+            for f in fids:
+                already_selected.add((str(s_id), int(f)))
 
     with RunContext(
         command="mine",
@@ -819,9 +845,10 @@ def mine(
         inputs={"stage1_inputs": str(stage1_inputs), "target_k": target_k},
     ) as run:
         calib_cache: dict[str, object] = {}
+        imgsz_cache: dict[str, tuple[int, int]] = {}
         frame_records: list[dict] = []
         for entry in raw_items:
-            seq_id = str(entry["seq_id"])
+            seq_id = str(entry["seq_id"]).strip()
             fid = int(entry["frame_id"])
             dets = [
                 Detection2D(
@@ -840,6 +867,9 @@ def mine(
             if seq_id not in calib_cache:
                 cpath = root_dir / "training" / "calib" / f"{seq_id}.txt"
                 calib_cache[seq_id] = parse_kitti_calib(cpath) if cpath.is_file() else None
+                imgsz_cache[seq_id] = resolve_sequence_image_size(
+                    root_dir, seq_id, cfg.dataset.image_size
+                )
             bin_path = root_dir / "training" / "velodyne" / seq_id / f"{fid:06d}.bin"
             pts = load_velodyne_bin(bin_path) if bin_path.is_file() else None
             u_score = compute_frame_uncertainty(dets)
@@ -848,7 +878,7 @@ def mine(
                 pts,
                 calib_cache[seq_id],  # type: ignore[arg-type]
                 cfg.dataset.geometry,
-                cfg.dataset.image_size,
+                imgsz_cache[seq_id],
             )
             frame_records.append(
                 {
@@ -867,7 +897,14 @@ def mine(
 
         vlm_fb = _load_vlm_feedback_jsonl(vlm_jsonl) if vlm_jsonl else {}
         queue = select_active_learning_batch(
-            stage1_out, vlm_fb, cfg.active_learning, cfg.dataset, target_k=target_k
+            stage1_out,
+            vlm_fb,
+            cfg.active_learning,
+            cfg.dataset,
+            target_k=target_k,
+            already_selected=already_selected or None,
+            source="real",
+            round_id=round_id,
         )
         output_path.parent.mkdir(parents=True, exist_ok=True)
         output_path.write_text(json.dumps(queue, indent=2), encoding="utf-8")
@@ -1330,6 +1367,136 @@ def decide(
         output_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
         run.record_output("decision_report", str(output_path))
         run.log_event("decide_completed", mode=mode, apply=apply)
+
+
+@app.command("predict-yolo")
+def predict_yolo(
+    weights: Annotated[Path, typer.Option("--weights", help="Path to .pt or .onnx model.")],
+    split: Annotated[
+        str, typer.Option("--split", help="train_pool | val | golden_test")
+    ] = "golden_test",
+    root_dir: Annotated[Path, typer.Option("--root-dir")] = Path("data/kitti_tracking"),
+    imgsz: Annotated[int, typer.Option("--imgsz")] = 640,
+    conf: Annotated[float, typer.Option("--conf")] = 0.05,
+    iou: Annotated[float, typer.Option("--iou")] = 0.60,
+    device: Annotated[str, typer.Option("--device")] = "0",
+    batch: Annotated[int, typer.Option("--batch")] = 8,
+    output_format: Annotated[
+        str, typer.Option("--format", help="eval | mine")
+    ] = "eval",
+    output_path: Annotated[Path, typer.Option("--output")] = Path(
+        "logs/runs/predictions.json"
+    ),
+    config_dir: Annotated[Path, typer.Option("--config-dir")] = Path("configs"),
+) -> None:
+    """Run batched YOLO/ONNX inference on a KITTI split and emit predictions JSON."""
+    if split not in ("train_pool", "val", "golden_test"):
+        raise typer.BadParameter("split must be 'train_pool', 'val', or 'golden_test'")
+    if output_format not in ("eval", "mine"):
+        raise typer.BadParameter("format must be 'eval' or 'mine'")
+    if output_format == "mine" and split != "train_pool":
+        raise typer.BadParameter(
+            "DATA LEAKAGE BLOCKED: --format mine is strictly restricted to split='train_pool'"
+        )
+    cfg, sha_map = load_project_config(config_dir)
+    with RunContext(
+        command="predict-yolo",
+        config_sha256=sha_map,
+        log_dir=cfg.logging.log_dir,
+        manifest_dir=cfg.logging.manifest_dir,
+        level=cfg.logging.level,
+        console_rich=cfg.logging.console_rich,
+        jsonl_enabled=cfg.logging.jsonl_enabled,
+        inputs={
+            "weights": str(weights),
+            "split": split,
+            "imgsz": imgsz,
+            "conf": conf,
+            "format": output_format,
+        },
+    ) as run:
+        preds = run_yolo_inference_on_split(
+            weights_path=weights,
+            root_dir=root_dir,
+            dataset_cfg=cfg.dataset,
+            split=split,  # type: ignore[arg-type]
+            imgsz=imgsz,
+            conf=conf,
+            iou=iou,
+            device=device,
+            batch=batch,
+            output_format=output_format,  # type: ignore[arg-type]
+        )
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        output_path.write_text(json.dumps(preds), encoding="utf-8")
+        run.record_output("predictions", str(output_path))
+        run.record_metric("frames_predicted", len(preds))
+        run.log_event("predict_yolo_completed", split=split, frames=len(preds))
+        console.print(
+            f"[green]Predict OK[/green] ({split}, {output_format}) — "
+            f"{len(preds)} frames -> {output_path}"
+        )
+
+
+@app.command("eval-nuscenes-ood")
+def eval_nuscenes_ood(
+    weights: Annotated[Path, typer.Option("--weights", help="Path to trained .pt or .onnx.")],
+    root_dir: Annotated[Path, typer.Option("--root-dir")] = Path("data/nuscenes_mini"),
+    version: Annotated[str, typer.Option("--version")] = "v1.0-mini",
+    imgsz: Annotated[int, typer.Option("--imgsz")] = 640,
+    conf: Annotated[float, typer.Option("--conf")] = 0.05,
+    device: Annotated[str, typer.Option("--device")] = "0",
+    batch: Annotated[int, typer.Option("--batch")] = 4,
+    output_path: Annotated[Path, typer.Option("--output")] = Path(
+        "logs/runs/nuscenes_ood_report.json"
+    ),
+    config_dir: Annotated[Path, typer.Option("--config-dir")] = Path("configs"),
+) -> None:
+    """Evaluate a KITTI-trained detector on nuScenes CAM_FRONT Day/Night/Rain OOD slices."""
+    cfg, sha_map = load_project_config(config_dir)
+    with RunContext(
+        command="eval-nuscenes-ood",
+        config_sha256=sha_map,
+        log_dir=cfg.logging.log_dir,
+        manifest_dir=cfg.logging.manifest_dir,
+        level=cfg.logging.level,
+        console_rich=cfg.logging.console_rich,
+        jsonl_enabled=cfg.logging.jsonl_enabled,
+        inputs={"weights": str(weights), "root_dir": str(root_dir), "imgsz": imgsz},
+    ) as run:
+        report = evaluate_nuscenes_ood(
+            root_dir=root_dir,
+            weights_path=weights,
+            canonical_classes=cfg.dataset.canonical_classes,
+            imgsz=imgsz,
+            conf=conf,
+            device=device,
+            batch=batch,
+            version=version,
+        )
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        output_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
+        run.record_output("nuscenes_ood_report", str(output_path))
+        run.record_metric("overall_mAP50", report["overall"]["mAP50"])
+        run.record_metric("domain_shift", report["domain_shift"])
+        run.log_event("eval_nuscenes_ood_completed", overall_mAP50=report["overall"]["mAP50"])
+
+        table = Table(title="nuScenes v1.0-mini OOD Stress Test (CAM_FRONT)")
+        table.add_column("Condition", style="cyan")
+        table.add_column("Frames", justify="right")
+        table.add_column("GT", justify="right")
+        table.add_column("mAP@50", justify="right")
+        table.add_column("Recall", justify="right")
+        for cond, info in report["by_condition"].items():
+            table.add_row(
+                cond,
+                str(info["frames"]),
+                str(info["gt_count"]),
+                f"{info['mAP50']:.4f}",
+                f"{info['recall']:.4f}",
+            )
+        console.print(table)
+        console.print(f"Domain shift: {report['domain_shift']} -> {output_path}")
 
 
 @app.command("ui")

@@ -63,6 +63,17 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
     ignore masking (`ADR-007`), `depth_core_crop_ratio: 0.50` cutting real KITTI `QC_DEPTH_NOISY`
     from `20,007` to `6,113` (`-69.4%`, `ADR-008`), and automated class-share skew warnings in
     `eda.py` (`ADR-010`).
+- **Real Stage 1 GPU Benchmark, ONNX, `nuScenes` OOD & SEA Audit (`EXPERIMENTS.md`):**
+  - Added batched YOLO/ONNX inference (`src/autoloop/eval/yolo_infer.py`, `autoloop predict-yolo`),
+    zero-devkit `nuScenes` `CAM_FRONT` OOD evaluator (`src/autoloop/eval/nuscenes_ood.py`,
+    `autoloop eval-nuscenes-ood`), HuggingFace SEA annotations auditor
+    (`src/autoloop/data/sea_motorbike.py`), `source`/`round_id` provenance in `acquisition.py`,
+    and `tests/test_stage1_pipeline_tools.py`.
+  - Executed controlled 5-run `YOLO11s` Active Learning vs. Random benchmark on local RTX 3050
+    (`0 CU`), FP32/INT8 ONNX benchmark, `nuScenes v1.0-mini` Day/Night/Rain OOD stress test,
+    full 21-sequence 4D Offboard (`840` tracks), and ungated SEA mixed-traffic audit
+    (`visaitech/vehicle-mixed-traffic-detection`: `57.04%` two-wheeler).
+  - Round 3 Red-Team Audit (`R3-01`..`R3-14`) remediated and logged in `docs/logs/red_team_audit.md`.
 
 ### Changed
 - **Industrial Technical Light UI Redesign:** Added `DESIGN.md` (drafting-paper `#FAFAFA`, carbon

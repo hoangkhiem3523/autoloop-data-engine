@@ -78,10 +78,11 @@ All numbers are tracked exclusively in [`EXPERIMENTS.md`](EXPERIMENTS.md). No si
 
 | Stage | Experiment | Status |
 | :--- | :--- | :---: |
-| Stage 1 | Seed `YOLO11s` (10% `train_pool`) | Pending |
-| Stage 1 | AL Rounds 1–3 vs Random Rounds 1–3 | Pending |
-| Stage 1 | ONNX FP32 / FP16 / INT8 Latency & mAP | Pending |
-| Stage 1 | OOD Stress Test (`nuScenes` Night / Rain) | Pending |
+| Stage 1 | Seed `YOLO11s` (10% `train_pool`, RTX 3050) | Done (`golden_test` `0.6303`) |
+| Stage 1 | AL R2/R3 vs Random R2/R3 (20%/30%, `0 CU`) | Done (`r2_al` champ `0.6479`; R3 gate caught regression) |
+| Stage 1 | ONNX FP32 / INT8 Dyn Latency & mAP (`CPU`) | Done (`FP32` `0.6432` @ `50.77 ms` / `INT8` `9.33 MB` @ `101.20 ms`) |
+| Stage 1 | OOD Stress Test (`nuScenes` Day / Night / Rain) | Done (`r2_al` Day `0.3517` → Night `0.0040`) |
+| Stage 1.5 | 4D Offboard RTS + Multi-Sweep (21/21 seqs, `840` tracks) | Done (`59.83%` sparse rescue, `4.01×`, jitter `-90.9%`) |
 | Stage 2 | `PointPillars` 3D AL Rounds 1–3 vs Random | Pending |
 
 ---

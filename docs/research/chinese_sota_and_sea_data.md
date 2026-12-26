@@ -61,12 +61,20 @@ exposed two huge domain gaps relative to **Vietnam / VinFast urban driving**:
 
 ### Dense Motorbike Dataset Catalog (Verified Public Sources)
 
-| Dataset | Source | Why It Matters |
+| Dataset | Source | Verified Two-Wheeler Share / Status |
 | :--- | :--- | :--- |
-| **`thirdeyelabs/indian-road-dataset`** | HuggingFace (public, no login — **651 files, 646 WebDataset tar shards**) | Dense unstructured traffic: motorcycles, scooters, auto-rickshaws, pedestrians |
+| **`visaitech/vehicle-mixed-traffic-detection`** | HuggingFace (**public, ungated, zero login** — `802` files, YOLO format) | **Audited locally (`293` label files, `0` malformed):** `2-wheeler: 859` (**`57.04%`**!), `4-wheeler: 391`, `3-wheeler: 217`, `pedestrian: 39` (~**13×** higher than KITTI `4.4%` & nuScenes `4.86%`) |
+| **`thirdeyelabs/indian-road-dataset`** | HuggingFace (listing public, **download HTTP 401 — gated/agreement required**) | Requires HuggingFace token & dataset agreement before fetching `annotations/detection.json` |
 | **Da Nang Urban Traffic Dataset** | Academic (TechScience) | **23,000 images / 1.1M boxes** of dense Vietnamese urban motorbikes |
 | **HCMC Traffic / Vietnamese Vehicles** | Kaggle (`~/.kaggle/kaggle.json`) | Ho Chi Minh City mixed traffic pre-formatted for YOLO |
 | **Huawei ONCE** | OpenDataLab / `once-for-auto-driving.github.io` | Large-scale Chinese urban **3D LiDAR + multi-camera** (dense e-bikes, scooters, night/rain) |
+
+### Full 21-Sequence Real KITTI 4D Offboard Result (`logs/runs/offboard_4d_full21.json`)
+- **840 / 840 tracks** (OxTS ENU world-frame RTS + `±2` Track-Local Multi-Sweep):
+  - **Static / Dynamic:** `422` static (`50.2%`) / `418` dynamic (`49.8%`)
+  - **Sparse Rescue (`<15 pts → >=15 pts`):** **`207 / 346` (`59.83%`)**
+  - **Mean Density Gain:** **`4.01×`** (range `2.57×` – `6.45×`)
+  - **Mean Position Jitter:** **`0.0825 m → 0.0075 m`** (**`-90.9%`**)
 
 ### Unified Cross-Domain Taxonomy (`src/autoloop/data/sea_motorbike.py`)
 ```text
