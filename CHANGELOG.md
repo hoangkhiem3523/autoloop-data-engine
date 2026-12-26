@@ -20,6 +20,9 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
   serving live KITTI EDA, Auto-QC inspector, `RunManifest` / JSONL log viewer, and Week 1 playbook.
 - **Updated KITTI Archive Verification:** Exact S3 sizes and `metadata_ready` status reporting in
   `download_kitti.py` and `autoloop doctor`.
+- **Multi-Threaded & ABDM Downloader:** Added IDM-style concurrent HTTP Range downloading
+  (`--backend python --connections 8`), native AB Download Manager CLI queuing (`--backend abdm`),
+  and `--extract-only` post-download extraction.
 
 <!-- Add upcoming changes under Added / Changed / Deprecated / Removed / Fixed / Security -->
 

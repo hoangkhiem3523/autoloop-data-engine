@@ -273,8 +273,11 @@
   <section id="tab-playbook" class="tab">
     <div class="cmd-card">
       <div class="cmd-head"><strong>1. Download Full KITTI Tracking Images &amp; LiDAR (~49 GB total)</strong><button class="btn" data-copy="cmd-dl">Copy</button></div>
-      <code class="cmd" id="cmd-dl">uv run autoloop download-kitti --components image_2,velodyne --execute --extract</code>
-      <div class="sub">Resumable HTTP Range downloader. Metadata (calib + label_2 + oxts ~10.2 MB) is already supported independently.</div>
+      <code class="cmd" id="cmd-dl">uv run autoloop download-kitti --components image_2,velodyne --backend python --connections 8 --execute --extract
+# Or queue via AB Download Manager, then extract:
+uv run autoloop download-kitti --components image_2,velodyne --backend abdm --execute
+uv run autoloop download-kitti --components image_2,velodyne --extract-only</code>
+      <div class="sub">Supports IDM-style multi-threaded HTTP Range downloads (8 connections) or native AB Download Manager CLI queuing.</div>
     </div>
     <div class="cmd-card">
       <div class="cmd-head"><strong>2. Re-run Full EDA + LiDAR-Enhanced Auto-QC</strong><button class="btn" data-copy="cmd-eda">Copy</button></div>

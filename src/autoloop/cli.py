@@ -362,8 +362,20 @@ def download_kitti(
     components: Annotated[
         str, typer.Option("--components", help="Comma-separated components to download.")
     ] = "calib,label_2,oxts,image_2,velodyne",
+    backend: Annotated[
+        str, typer.Option("--backend", help="Downloader backend: python | abdm")
+    ] = "python",
+    connections: Annotated[
+        int, typer.Option("--connections", min=1, max=32, help="Parallel Range threads (python).")
+    ] = 8,
+    abdm_cli: Annotated[
+        Path | None, typer.Option("--abdm-cli", help="Path to ABDownloadManagerCli.exe.")
+    ] = None,
     extract: Annotated[
         bool, typer.Option("--extract", help="Extract ZIP archives after download.")
+    ] = False,
+    extract_only: Annotated[
+        bool, typer.Option("--extract-only", help="Extract existing archives without downloading.")
     ] = False,
     dry_run: Annotated[
         bool, typer.Option("--dry-run/--execute", help="Plan only by default.")
@@ -373,7 +385,9 @@ def download_kitti(
     ] = False,
     config_dir: Annotated[Path, typer.Option("--config-dir")] = Path("configs"),
 ) -> None:
-    """Plan or download official KITTI Tracking dataset archives with resume support."""
+    """Plan, download (parallel HTTP Range or ABDM), or extract KITTI Tracking archives."""
+    if backend not in ("python", "abdm"):
+        raise typer.BadParameter("backend must be 'python' or 'abdm'")
     cfg, sha_map = load_project_config(config_dir)
     comp_list = [c.strip() for c in components.split(",") if c.strip()]
     with RunContext(
@@ -384,7 +398,14 @@ def download_kitti(
         level=cfg.logging.level,
         console_rich=cfg.logging.console_rich,
         jsonl_enabled=cfg.logging.jsonl_enabled,
-        inputs={"root_dir": str(root_dir), "components": comp_list, "dry_run": dry_run},
+        inputs={
+            "root_dir": str(root_dir),
+            "components": comp_list,
+            "backend": backend,
+            "connections": connections,
+            "extract_only": extract_only,
+            "dry_run": dry_run,
+        },
     ) as run:
         entries = download_kitti_tracking(
             root_dir=root_dir,
@@ -392,8 +413,15 @@ def download_kitti(
             extract=extract,
             dry_run=dry_run,
             probe_remote=probe_remote,
+            backend=backend,  # type: ignore[arg-type]
+            connections=connections,
+            abdm_cli=abdm_cli,
+            extract_only=extract_only,
         )
-        table = Table(title=f"KITTI Tracking Download ({'DRY RUN' if dry_run else 'EXECUTE'})")
+        mode_label = (
+            "EXTRACT ONLY" if extract_only else ("DRY RUN" if dry_run else f"EXECUTE ({backend})")
+        )
+        table = Table(title=f"KITTI Tracking Download ({mode_label})")
         table.add_column("Component", style="cyan")
         table.add_column("Est. Size")
         table.add_column("Status")
@@ -402,8 +430,16 @@ def download_kitti(
             table.add_row(e["component"], e["estimated_size"], e["status"], e["url"])
         console.print(table)
         run.record_metric("components", comp_list)
+        run.record_metric("backend", backend)
+        run.record_metric("connections", connections)
         run.record_metric("dry_run", dry_run)
-        run.log_event("download_kitti_completed", dry_run=dry_run, count=len(entries))
+        run.record_metric("extract_only", extract_only)
+        run.log_event(
+            "download_kitti_completed",
+            dry_run=dry_run,
+            backend=backend,
+            count=len(entries),
+        )
 
 
 @app.command("eda")
