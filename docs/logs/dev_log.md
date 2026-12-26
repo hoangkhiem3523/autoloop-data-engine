@@ -17,6 +17,12 @@
 
 ---
 
+## Week 1 Execution · 2026-12-27 (Real KITTI Metadata, EDA, YOLO Exporter & Control Tower UI)
+- **Added:** `src/autoloop/data/eda.py` (`autoloop eda`), `src/autoloop/data/yolo_export.py` (`autoloop export-yolo`), `training/colab/01_train_yolo11_seed.py`, `src/autoloop/ui/server.py` (`autoloop ui`), metadata-only QC fallback, and `tests/test_eda_and_yolo.py`.
+- **Verified:** Official KITTI Tracking S3 sizes probed (`calib` 0.09 MB, `label_2` 2.15 MB, `oxts` 7.97 MB, `image_2` 14.7 GB, `velodyne` 34.3 GB).
+
+---
+
 ## Session Log Template
 
 ### YYYY-MM-DD · Week X Day Y

@@ -21,16 +21,18 @@ def run_sequence_qc(
     seq_id: str,
     frames_objects: dict[int, list[TrackObject]],
     calib: Calibration,
-    velodyne_loader: Callable[[int], np.ndarray],
+    velodyne_loader: Callable[[int], np.ndarray | None] | None,
     dataset_cfg: DatasetConfig,
     image_size: tuple[int, int] | None = None,
 ) -> list[QCFlag]:
-    """Run all 6 geometric and temporal Auto-QC rules on a sequence.
+    """Run deterministic geometric and temporal Auto-QC rules on a sequence.
 
     Rules:
         1. ``QC_DEGENERATE_2D``: invalid or tiny 2D bounding box.
-        2. ``QC_EMPTY_LIDAR_2D``: fewer than ``min_lidar_pts_in_2d_box`` points in 2D box.
-        3. ``QC_DEPTH_NOISY``: high LiDAR depth IQR inside 2D box (occlusion mixing).
+        2. ``QC_EMPTY_LIDAR_2D``: fewer than ``min_lidar_pts_in_2d_box`` points in 2D box
+           (skipped when ``velodyne_loader`` is ``None`` or returns ``None``).
+        3. ``QC_DEPTH_NOISY``: high LiDAR depth IQR inside 2D box (occlusion mixing;
+           skipped when ``velodyne_loader`` is ``None`` or returns ``None``).
         4. ``QC_PROJ_3D_2D_MISMATCH``: low IoU between projected 3D cuboid and 2D box.
         5. ``QC_TEMPORAL_TELEPORT``: consecutive-frame jump > ``max_frame_jump_m`` on same track.
         6. ``QC_TEMPORAL_SIZE_JITTER``: consecutive dimension jump > ``max_size_jump_ratio``.
@@ -43,7 +45,7 @@ def run_sequence_qc(
     prev_by_track: dict[int, TrackObject] = {}
     for frame_id in sorted(frames_objects.keys()):
         objs = frames_objects[frame_id]
-        pts_velo = velodyne_loader(frame_id)
+        pts_velo = velodyne_loader(frame_id) if velodyne_loader is not None else None
 
         for obj in objs:
             # Rule 1: Degenerate 2D box
@@ -69,50 +71,51 @@ def run_sequence_qc(
                     )
                 )
             else:
-                # Rules 2 & 3: LiDAR depth consistency inside 2D box
-                depth_stats = compute_lidar_depth_consistency(
-                    pts_velo,
-                    obj.box2d,
-                    calib,
-                    min_depth_m=geom.min_depth_m,
-                    max_depth_m=geom.max_depth_m,
-                    min_pts=geom.min_lidar_pts_in_2d_box,
-                    max_iqr_m=geom.max_depth_iqr_m,
-                )
-                if depth_stats.is_empty:
-                    flags.append(
-                        QCFlag(
-                            seq_id=seq_id,
-                            frame_id=frame_id,
-                            track_id=obj.track_id,
-                            rule_id="QC_EMPTY_LIDAR_2D",
-                            severity="warning",
-                            message=(
-                                f"Only {depth_stats.num_points} LiDAR pts inside 2D box "
-                                f"(min={geom.min_lidar_pts_in_2d_box})"
-                            ),
-                            details={"num_points": depth_stats.num_points},
-                        )
+                # Rules 2 & 3: LiDAR depth consistency inside 2D box (optional if LiDAR present)
+                if pts_velo is not None:
+                    depth_stats = compute_lidar_depth_consistency(
+                        pts_velo,
+                        obj.box2d,
+                        calib,
+                        min_depth_m=geom.min_depth_m,
+                        max_depth_m=geom.max_depth_m,
+                        min_pts=geom.min_lidar_pts_in_2d_box,
+                        max_iqr_m=geom.max_depth_iqr_m,
                     )
-                elif depth_stats.is_noisy:
-                    flags.append(
-                        QCFlag(
-                            seq_id=seq_id,
-                            frame_id=frame_id,
-                            track_id=obj.track_id,
-                            rule_id="QC_DEPTH_NOISY",
-                            severity="warning",
-                            message=(
-                                f"High depth spread IQR={depth_stats.iqr_depth_m:.2f}m "
-                                f"(max={geom.max_depth_iqr_m:.2f}m)"
-                            ),
-                            details={
-                                "num_points": depth_stats.num_points,
-                                "median_depth_m": round(depth_stats.median_depth_m or 0.0, 2),
-                                "iqr_depth_m": round(depth_stats.iqr_depth_m or 0.0, 2),
-                            },
+                    if depth_stats.is_empty:
+                        flags.append(
+                            QCFlag(
+                                seq_id=seq_id,
+                                frame_id=frame_id,
+                                track_id=obj.track_id,
+                                rule_id="QC_EMPTY_LIDAR_2D",
+                                severity="warning",
+                                message=(
+                                    f"Only {depth_stats.num_points} LiDAR pts inside 2D box "
+                                    f"(min={geom.min_lidar_pts_in_2d_box})"
+                                ),
+                                details={"num_points": depth_stats.num_points},
+                            )
                         )
-                    )
+                    elif depth_stats.is_noisy:
+                        flags.append(
+                            QCFlag(
+                                seq_id=seq_id,
+                                frame_id=frame_id,
+                                track_id=obj.track_id,
+                                rule_id="QC_DEPTH_NOISY",
+                                severity="warning",
+                                message=(
+                                    f"High depth spread IQR={depth_stats.iqr_depth_m:.2f}m "
+                                    f"(max={geom.max_depth_iqr_m:.2f}m)"
+                                ),
+                                details={
+                                    "num_points": depth_stats.num_points,
+                                    "median_depth_m": round(depth_stats.median_depth_m or 0.0, 2),
+                                    "iqr_depth_m": round(depth_stats.iqr_depth_m or 0.0, 2),
+                                },
+                            )
+                        )
 
                 # Rule 4: 3D -> 2D projection alignment check
                 proj_2d = project_box3d_to_2d(obj.box3d, calib, img_sz)

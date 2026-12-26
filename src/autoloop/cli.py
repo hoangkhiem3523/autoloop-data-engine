@@ -21,14 +21,17 @@ from autoloop.config import load_project_config
 from autoloop.core.geometry import parse_kitti_calib
 from autoloop.core.splits import build_split_manifest, save_split_manifest
 from autoloop.data.download_kitti import download_kitti_tracking, verify_kitti_tracking_layout
+from autoloop.data.eda import run_kitti_eda
 from autoloop.data.kitti_tracking import (
     create_synthetic_kitti_tracking,
     load_velodyne_bin,
     parse_kitti_tracking_labels,
     tag_object_slices,
 )
+from autoloop.data.yolo_export import export_yolo_dataset
 from autoloop.logging_utils import RunContext, get_git_status
 from autoloop.qc.rules import run_sequence_qc, summarize_qc_flags
+from autoloop.ui.server import serve_dashboard
 
 app = typer.Typer(
     name="autoloop",
@@ -146,10 +149,16 @@ def doctor(
             "Optional Extras",
             ", ".join(f"{k}={'yes' if v else 'no'}" for k, v in extras.items()),
         )
-        table.add_row(
-            "KITTI Tracking",
-            "READY" if dataset_status["ready"] else f"NOT FOUND ({cfg.dataset.root_dir})",
+        kitti_label = (
+            "FULL READY"
+            if dataset_status["ready"]
+            else (
+                "METADATA READY (calib+label_2+oxts)"
+                if dataset_status.get("metadata_ready")
+                else f"NOT FOUND ({cfg.dataset.root_dir})"
+            )
         )
+        table.add_row("KITTI Tracking", kitti_label)
         table.add_row("Run Log", str(run.log_path))
         table.add_row("Run Manifest", str(run.manifest_path))
         console.print(table)
@@ -395,6 +404,144 @@ def download_kitti(
         run.record_metric("components", comp_list)
         run.record_metric("dry_run", dry_run)
         run.log_event("download_kitti_completed", dry_run=dry_run, count=len(entries))
+
+
+@app.command("eda")
+def eda(
+    root_dir: Annotated[Path, typer.Option("--root-dir")] = Path("data/kitti_tracking"),
+    output_path: Annotated[Path, typer.Option("--output")] = Path("logs/runs/eda_summary.json"),
+    no_qc: Annotated[bool, typer.Option("--no-qc", help="Skip Auto-QC pass during EDA.")] = False,
+    config_dir: Annotated[Path, typer.Option("--config-dir")] = Path("configs"),
+) -> None:
+    """Run real KITTI Tracking EDA, split balance diagnostics, and optional Auto-QC."""
+    cfg, sha_map = load_project_config(config_dir)
+    with RunContext(
+        command="eda",
+        config_sha256=sha_map,
+        log_dir=cfg.logging.log_dir,
+        manifest_dir=cfg.logging.manifest_dir,
+        level=cfg.logging.level,
+        console_rich=cfg.logging.console_rich,
+        jsonl_enabled=cfg.logging.jsonl_enabled,
+        inputs={"root_dir": str(root_dir), "run_qc": not no_qc},
+    ) as run:
+        report = run_kitti_eda(root_dir=root_dir, dataset_cfg=cfg.dataset, run_qc=not no_qc)
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        output_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
+
+        table = Table(title=f"KITTI Tracking EDA — {report['qc_mode']}")
+        table.add_column("Split", style="cyan")
+        table.add_column("Seqs", justify="right")
+        table.add_column("Frames", justify="right")
+        table.add_column("Share", justify="right")
+        table.add_column("Objects", justify="right")
+        table.add_column("Car", justify="right")
+        table.add_column("Ped", justify="right")
+        table.add_column("Cyc", justify="right")
+        table.add_column("QC Flags", justify="right")
+        for split_name, info in report["by_split"].items():
+            cc = info["class_counts"]
+            table.add_row(
+                split_name,
+                str(info["sequences"]),
+                str(info["total_frames"]),
+                f"{info['frame_share_pct']}%",
+                str(info["total_objects"]),
+                str(cc.get("car", 0)),
+                str(cc.get("pedestrian", 0)),
+                str(cc.get("cyclist", 0)),
+                str(info["qc_flag_count"]),
+            )
+        console.print(table)
+        console.print(
+            f"Totals: {report['totals']} | Warnings: {len(report['balance_warnings'])} "
+            f"-> {output_path}"
+        )
+        for warning in report["balance_warnings"]:
+            console.print(f"[yellow]WARNING:[/yellow] {warning}")
+
+        run.record_output("eda_summary", str(output_path))
+        run.record_metric("totals", report["totals"])
+        run.record_metric("qc_mode", report["qc_mode"])
+        run.record_metric("balance_warnings", report["balance_warnings"])
+        run.log_event(
+            "eda_completed",
+            sequences=report["totals"]["sequences"],
+            total_frames=report["totals"]["total_frames"],
+            total_objects=report["totals"]["total_objects"],
+            qc_flags=report["totals"]["qc_flags"],
+        )
+
+
+@app.command("export-yolo")
+def export_yolo(
+    root_dir: Annotated[Path, typer.Option("--root-dir")] = Path("data/kitti_tracking"),
+    output_dir: Annotated[Path, typer.Option("--output-dir")] = Path("data/processed/yolo_seed10"),
+    pool_fraction: Annotated[float, typer.Option("--pool-fraction")] = 0.10,
+    strategy: Annotated[
+        str, typer.Option("--strategy", help="seed_diverse | random")
+    ] = "seed_diverse",
+    labels_only: Annotated[
+        bool,
+        typer.Option(
+            "--labels-only/--with-images", help="Export labels/data.yaml only by default."
+        ),
+    ] = True,
+    config_dir: Annotated[Path, typer.Option("--config-dir")] = Path("configs"),
+) -> None:
+    """Export deterministic Ultralytics YOLO dataset with locked sequence-level splits."""
+    if strategy not in ("seed_diverse", "random"):
+        raise typer.BadParameter("strategy must be 'seed_diverse' or 'random'")
+    cfg, sha_map = load_project_config(config_dir)
+    with RunContext(
+        command="export-yolo",
+        config_sha256=sha_map,
+        log_dir=cfg.logging.log_dir,
+        manifest_dir=cfg.logging.manifest_dir,
+        level=cfg.logging.level,
+        console_rich=cfg.logging.console_rich,
+        jsonl_enabled=cfg.logging.jsonl_enabled,
+        inputs={
+            "root_dir": str(root_dir),
+            "output_dir": str(output_dir),
+            "pool_fraction": pool_fraction,
+            "strategy": strategy,
+            "labels_only": labels_only,
+        },
+    ) as run:
+        manifest = export_yolo_dataset(
+            root_dir=root_dir,
+            output_dir=output_dir,
+            dataset_cfg=cfg.dataset,
+            al_cfg=cfg.active_learning,
+            pool_fraction=pool_fraction,
+            strategy=strategy,  # type: ignore[arg-type]
+            labels_only=labels_only,
+        )
+        run.record_output("data_yaml", manifest["data_yaml"])
+        run.record_metric("selection_sha256", manifest["selection_sha256"])
+        run.record_metric("splits", manifest["splits"])
+        run.log_event(
+            "yolo_export_completed",
+            selection_sha256=manifest["selection_sha256"],
+            train_frames=manifest["splits"]["train"]["frames"],
+            val_frames=manifest["splits"]["val"]["frames"],
+            test_frames=manifest["splits"]["golden_test"]["frames"],
+        )
+        console.print(
+            f"[green]YOLO export OK[/green] — sha256={manifest['selection_sha256'][:16]}... "
+            f"-> {manifest['data_yaml']}"
+        )
+
+
+@app.command("ui")
+def ui(
+    host: Annotated[str, typer.Option("--host")] = "127.0.0.1",
+    port: Annotated[int, typer.Option("--port")] = 8765,
+    config_dir: Annotated[Path, typer.Option("--config-dir")] = Path("configs"),
+) -> None:
+    """Launch local zero-dependency AutoLoop Control Tower dashboard."""
+    serve_dashboard(host=host, port=port, project_root=Path("."), config_dir=config_dir)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,542 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>AutoLoop Control Tower</title>
+<style>
+  :root {
+    --bg: #0b1019;
+    --panel: #121a28;
+    --panel-alt: #182336;
+    --border: #243249;
+    --text: #e6edf7;
+    --muted: #8ea0bb;
+    --accent: #38bdf8;
+    --green: #22c55e;
+    --amber: #f59e0b;
+    --red: #ef4444;
+    --purple: #a78bfa;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg); color: var(--text); font-size: 14px; line-height: 1.5;
+  }
+  header {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+    gap: 12px; padding: 14px 24px; background: var(--panel); border-bottom: 1px solid var(--border);
+    position: sticky; top: 0; z-index: 20;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; }
+  .brand h1 { margin: 0; font-size: 18px; letter-spacing: -0.02em; }
+  .pill {
+    display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px;
+    font-size: 12px; font-weight: 600; background: var(--panel-alt); border: 1px solid var(--border);
+    color: var(--muted); white-space: nowrap;
+  }
+  .pill.ok { color: #86efac; border-color: #166534; background: #052e16; }
+  .pill.warn { color: #fde68a; border-color: #92400e; background: #291802; }
+  .pill.err { color: #fca5a5; border-color: #991b1b; background: #2a0a0a; }
+  .pill.accent { color: #7dd3fc; border-color: #0369a1; background: #082f49; }
+  .pills { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  nav {
+    display: flex; gap: 6px; padding: 10px 24px; background: #0e1522;
+    border-bottom: 1px solid var(--border); overflow-x: auto;
+  }
+  nav button {
+    background: transparent; border: 1px solid transparent; color: var(--muted);
+    padding: 7px 14px; border-radius: 8px; cursor: pointer; font-weight: 600; font-size: 13px;
+  }
+  nav button:hover { background: var(--panel-alt); color: var(--text); }
+  nav button.active {
+    background: var(--panel-alt); color: var(--accent); border-color: #0c4a6e;
+  }
+  main { padding: 20px 24px 40px; max-width: 1400px; margin: 0 auto; }
+  .tab { display: none; }
+  .tab.active { display: block; }
+  .grid { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); }
+  .card {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 16px;
+  }
+  .card h3 {
+    margin: 0 0 6px; font-size: 12px; color: var(--muted);
+    text-transform: uppercase; letter-spacing: .04em;
+  }
+  .kpi { font-size: 26px; font-weight: 700; letter-spacing: -0.02em; }
+  .sub { font-size: 12px; color: var(--muted); margin-top: 4px; }
+  .section { margin-top: 18px; }
+  .section-title {
+    font-size: 15px; font-weight: 700; margin: 0 0 10px;
+    display: flex; align-items: center; justify-content: space-between;
+  }
+  .banner {
+    padding: 12px 16px; border-radius: 10px; margin-bottom: 16px;
+    border: 1px solid #92400e; background: #291802; color: #fde68a; font-size: 13px;
+  }
+  .banner.ok { border-color: #166534; background: #052e16; color: #86efac; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { padding: 8px 10px; text-align: left; border-bottom: 1px solid var(--border); }
+  th {
+    color: var(--muted); font-size: 11px; text-transform: uppercase;
+    letter-spacing: .04em; position: sticky; top: 0; background: var(--panel);
+  }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  tr:hover td { background: rgba(56, 189, 248, 0.05); }
+  .table-wrap {
+    overflow-x: auto; max-height: 460px; overflow-y: auto;
+    border: 1px solid var(--border); border-radius: 10px; background: var(--panel);
+  }
+  .bar-bg {
+    width: 100%; height: 8px; background: #1e293b;
+    border-radius: 99px; overflow: hidden; display: flex;
+  }
+  .bar-car { background: #38bdf8; }
+  .bar-ped { background: #22c55e; }
+  .bar-cyc { background: #f59e0b; }
+  .filters { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 12px; }
+  select, input[type=text] {
+    background: var(--panel-alt); color: var(--text); border: 1px solid var(--border);
+    border-radius: 8px; padding: 6px 10px; font-size: 13px;
+  }
+  .btn {
+    background: var(--panel-alt); color: var(--text); border: 1px solid var(--border);
+    padding: 6px 12px; border-radius: 8px; cursor: pointer; font-size: 12px; font-weight: 600;
+  }
+  .btn:hover { border-color: var(--accent); color: var(--accent); }
+  .runs-layout { display: grid; gap: 16px; grid-template-columns: minmax(320px, 1fr) 2fr; }
+  @media (max-width: 900px) { .runs-layout { grid-template-columns: 1fr; } }
+  .run-item {
+    padding: 10px 12px; border-bottom: 1px solid var(--border); cursor: pointer;
+    display: flex; flex-direction: column; gap: 3px;
+  }
+  .run-item:hover, .run-item.selected { background: var(--panel-alt); }
+  pre.log-box {
+    margin: 0; background: #070b12; border: 1px solid var(--border); border-radius: 10px;
+    padding: 12px; overflow: auto; max-height: 500px; font-size: 12px;
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace; color: #cbd5e1;
+  }
+  .cmd-card {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 14px;
+    margin-bottom: 12px;
+  }
+  .cmd-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+  code.cmd {
+    display: block; background: #070b12; border: 1px solid var(--border); border-radius: 8px;
+    padding: 10px 12px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+    font-size: 12.5px; color: #7dd3fc; overflow-x: auto; white-space: pre;
+  }
+  .split-badge { padding: 2px 8px; border-radius: 6px; font-size: 11px; font-weight: 700; }
+  .split-train_pool { background: #082f49; color: #7dd3fc; }
+  .split-val { background: #2e1065; color: #c4b5fd; }
+  .split-golden_test { background: #291802; color: #fde68a; }
+  .sev-error { color: #fca5a5; font-weight: 700; }
+  .sev-warning { color: #fde68a; font-weight: 700; }
+  .sev-info { color: #7dd3fc; }
+  .muted { color: var(--muted); }
+  .mono { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <h1>AutoLoop Control Tower</h1>
+    <span id="version-pill" class="pill accent">v-</span>
+    <span id="git-pill" class="pill">git: -</span>
+    <span id="cfg-pill" class="pill mono">cfg: -</span>
+  </div>
+  <div class="pills" id="dataset-pills"></div>
+</header>
+
+<nav>
+  <button class="active" data-tab="eda">1. Real KITTI EDA &amp; Split</button>
+  <button data-tab="qc">2. Auto-QC Inspector</button>
+  <button data-tab="runs">3. Runs &amp; JSONL Logs</button>
+  <button data-tab="playbook">4. Week 1 Playbook</button>
+</nav>
+
+<main>
+  <!-- TAB 1: EDA -->
+  <section id="tab-eda" class="tab active">
+    <div id="eda-warnings"></div>
+    <div class="grid" id="eda-kpis"></div>
+
+    <div class="section">
+      <div class="section-title">
+        <span>Split Balance (Sequence-Level Lock — Zero Leakage)</span>
+        <span id="yolo-badge" class="pill">YOLO Seed: -</span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Split</th>
+              <th class="num">Seqs</th>
+              <th class="num">Frames</th>
+              <th class="num">Share</th>
+              <th class="num">Objects</th>
+              <th class="num">Tracks</th>
+              <th class="num">Car</th>
+              <th class="num">Pedestrian</th>
+              <th class="num">Cyclist</th>
+              <th style="width:140px">Class Mix</th>
+              <th class="num">QC Flags</th>
+            </tr>
+          </thead>
+          <tbody id="split-tbody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="section">
+      <div class="section-title"><span>Per-Sequence Breakdown (0000–0020)</span></div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Seq</th>
+              <th>Split</th>
+              <th class="num">Total Frames</th>
+              <th class="num">Labeled</th>
+              <th class="num">Objects</th>
+              <th class="num">Tracks</th>
+              <th class="num">Car</th>
+              <th class="num">Ped</th>
+              <th class="num">Cyc</th>
+              <th class="num">Easy / Mod / Hard</th>
+              <th class="num">Far ≥35m</th>
+              <th class="num">QC Flags</th>
+            </tr>
+          </thead>
+          <tbody id="seq-tbody"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 2: Auto-QC -->
+  <section id="tab-qc" class="tab">
+    <div id="qc-mode-banner" class="banner ok"></div>
+    <div class="grid" id="qc-rule-cards"></div>
+    <div class="section">
+      <div class="filters">
+        <select id="qc-filter-rule"><option value="">All Rules</option></select>
+        <select id="qc-filter-sev">
+          <option value="">All Severities</option>
+          <option value="error">error</option>
+          <option value="warning">warning</option>
+          <option value="info">info</option>
+        </select>
+        <input id="qc-filter-seq" type="text" placeholder="Filter seq (e.g. 0000)" />
+        <span id="qc-count-pill" class="pill">0 flags shown</span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Seq</th>
+              <th class="num">Frame</th>
+              <th class="num">Track</th>
+              <th>Rule</th>
+              <th>Severity</th>
+              <th>Message</th>
+            </tr>
+          </thead>
+          <tbody id="qc-tbody"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 3: Runs & JSONL -->
+  <section id="tab-runs" class="tab">
+    <div class="runs-layout">
+      <div class="card" style="padding:0; overflow:hidden;">
+        <div style="padding:12px 14px; border-bottom:1px solid var(--border); display:flex; justify-content:space-between; align-items:center;">
+          <strong>Recent RunManifests</strong>
+          <button class="btn" id="refresh-btn">Refresh</button>
+        </div>
+        <div id="runs-list" style="max-height:500px; overflow-y:auto;"></div>
+      </div>
+      <div class="card">
+        <div class="section-title" style="margin-top:0;">
+          <span id="selected-run-title">Select a run to inspect JSONL logs</span>
+          <span id="selected-run-status" class="pill">-</span>
+        </div>
+        <div id="selected-run-meta" class="sub" style="margin-bottom:10px;"></div>
+        <pre id="run-log-box" class="log-box">No run selected.</pre>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 4: Week 1 Playbook -->
+  <section id="tab-playbook" class="tab">
+    <div class="cmd-card">
+      <div class="cmd-head"><strong>1. Download Full KITTI Tracking Images &amp; LiDAR (~49 GB total)</strong><button class="btn" data-copy="cmd-dl">Copy</button></div>
+      <code class="cmd" id="cmd-dl">uv run autoloop download-kitti --components image_2,velodyne --execute --extract</code>
+      <div class="sub">Resumable HTTP Range downloader. Metadata (calib + label_2 + oxts ~10.2 MB) is already supported independently.</div>
+    </div>
+    <div class="cmd-card">
+      <div class="cmd-head"><strong>2. Re-run Full EDA + LiDAR-Enhanced Auto-QC</strong><button class="btn" data-copy="cmd-eda">Copy</button></div>
+      <code class="cmd" id="cmd-eda">uv run autoloop eda</code>
+      <div class="sub">Automatically upgrades qc_mode from metadata_only to full_lidar_and_metadata once velodyne/ is extracted.</div>
+    </div>
+    <div class="cmd-card">
+      <div class="cmd-head"><strong>3. Export 10% Seed YOLO11 Dataset (with images)</strong><button class="btn" data-copy="cmd-yolo">Copy</button></div>
+      <code class="cmd" id="cmd-yolo">uv run autoloop export-yolo --pool-fraction 0.10 --with-images --output-dir data/processed/yolo_seed10</code>
+      <div class="sub">Deterministic stride-diverse sampling across all 13 train_pool sequences plus full val &amp; locked golden_test.</div>
+    </div>
+    <div class="cmd-card">
+      <div class="cmd-head"><strong>4. Google Colab GPU Smoke Test &amp; Seed YOLO11s Training (T4)</strong><button class="btn" data-copy="cmd-colab">Copy</button></div>
+      <code class="cmd" id="cmd-colab">python training/colab/00_env_smoke_test.py --output env_report.json
+python training/colab/01_train_yolo11_seed.py --data-yaml /content/yolo_seed10/data.yaml --model yolo11s.pt --epochs 30 --imgsz 1280 --batch 16 --seed 42</code>
+      <div class="sub">Logs Val + Golden Test mAP@50/50-95 and prints a ready-to-paste row for EXPERIMENTS.md.</div>
+    </div>
+  </section>
+</main>
+
+<script>
+let STATE = null;
+let ALL_QC_FLAGS = [];
+
+function esc(s) {
+  return String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+}
+function fmtNum(n) { return (n ?? 0).toLocaleString("en-US"); }
+
+function switchTab(name) {
+  document.querySelectorAll("nav button").forEach(b => b.classList.toggle("active", b.dataset.tab === name));
+  document.querySelectorAll("main .tab").forEach(t => t.classList.toggle("active", t.id === "tab-" + name));
+}
+document.querySelectorAll("nav button").forEach(b => b.addEventListener("click", () => switchTab(b.dataset.tab)));
+
+document.querySelectorAll("[data-copy]").forEach(btn => {
+  btn.addEventListener("click", async () => {
+    const el = document.getElementById(btn.dataset.copy);
+    if (!el) return;
+    try { await navigator.clipboard.writeText(el.textContent); btn.textContent = "Copied!"; setTimeout(() => btn.textContent = "Copy", 1200); }
+    catch { btn.textContent = "Select manually"; }
+  });
+});
+
+function renderHeader(data) {
+  document.getElementById("version-pill").textContent = "v" + (data.version || "?");
+  const sha = (data.git_sha || "unknown").slice(0, 7);
+  const gitPill = document.getElementById("git-pill");
+  gitPill.textContent = "git: " + sha + (data.git_dirty ? "*" : "");
+  gitPill.className = "pill " + (data.git_dirty ? "warn" : "ok");
+
+  const cfgSha = (data.config_sha256 && data.config_sha256.bundle_sha256) ? data.config_sha256.bundle_sha256.slice(0, 12) : "n/a";
+  document.getElementById("cfg-pill").textContent = "cfg: " + cfgSha;
+
+  const counts = (data.dataset_layout && data.dataset_layout.counts) || {};
+  const pillsEl = document.getElementById("dataset-pills");
+  pillsEl.innerHTML = Object.entries(counts).map(([k, v]) => {
+    const ok = String(v).startsWith("21/21");
+    return `<span class="pill ${ok ? "ok" : "warn"}">${esc(k)}: ${esc(v)}</span>`;
+  }).join("");
+}
+
+function renderEDA(data) {
+  const eda = data.eda_summary;
+  const warnEl = document.getElementById("eda-warnings");
+  const kpiEl = document.getElementById("eda-kpis");
+  const splitBody = document.getElementById("split-tbody");
+  const seqBody = document.getElementById("seq-tbody");
+
+  const ym = data.yolo_manifest;
+  const yBadge = document.getElementById("yolo-badge");
+  if (ym && ym.splits && ym.splits.train) {
+    yBadge.textContent = `YOLO Seed ${Math.round((ym.pool_fraction||0)*100)}%: ${fmtNum(ym.splits.train.frames)} train frames / ${fmtNum(ym.splits.train.boxes)} boxes`;
+    yBadge.className = "pill ok";
+  } else {
+    yBadge.textContent = "YOLO Seed: not exported";
+    yBadge.className = "pill";
+  }
+
+  if (!eda) {
+    warnEl.innerHTML = `<div class="banner">No real EDA summary found yet. Run <code>uv run autoloop eda</code> to populate real KITTI Tracking metrics.</div>`;
+    kpiEl.innerHTML = "";
+    splitBody.innerHTML = "";
+    seqBody.innerHTML = "";
+    return;
+  }
+
+  if (eda.balance_warnings && eda.balance_warnings.length) {
+    warnEl.innerHTML = `<div class="banner"><strong>Split Balance Warnings:</strong><ul style="margin:6px 0 0 18px;padding:0;">${eda.balance_warnings.map(w => `<li>${esc(w)}</li>`).join("")}</ul></div>`;
+  } else {
+    warnEl.innerHTML = `<div class="banner ok">All 3 sequence-level splits (train_pool / val / golden_test) pass balance checks with zero leakage.</div>`;
+  }
+
+  const t = eda.totals || {};
+  const ignoredEntries = Object.entries(t.ignored_classes || {}).map(([k, v]) => `${k}: ${fmtNum(v)}`).join(" · ") || "none";
+  kpiEl.innerHTML = `
+    <div class="card"><h3>Sequences</h3><div class="kpi">${fmtNum(t.sequences)}</div><div class="sub">Disjoint 13 / 4 / 4 lock</div></div>
+    <div class="card"><h3>Total Frames</h3><div class="kpi">${fmtNum(t.total_frames)}</div><div class="sub">Exact count via oxts/</div></div>
+    <div class="card"><h3>Canonical Objects</h3><div class="kpi">${fmtNum(t.total_objects)}</div><div class="sub">Ignored: ${esc(ignoredEntries)}</div></div>
+    <div class="card"><h3>Unique Track IDs</h3><div class="kpi">${fmtNum(t.unique_tracks)}</div><div class="sub">Sum across sequences</div></div>
+    <div class="card"><h3>Auto-QC Flags</h3><div class="kpi">${fmtNum(t.qc_flags)}</div><div class="sub">Mode: ${esc(eda.qc_mode)}</div></div>
+  `;
+
+  const splits = eda.by_split || {};
+  splitBody.innerHTML = Object.entries(splits).map(([name, s]) => {
+    const c = s.class_counts || {};
+    const tot = Math.max(1, s.total_objects || 0);
+    const pCar = ((c.car || 0) / tot * 100).toFixed(1);
+    const pPed = ((c.pedestrian || 0) / tot * 100).toFixed(1);
+    const pCyc = ((c.cyclist || 0) / tot * 100).toFixed(1);
+    return `<tr>
+      <td><span class="split-badge split-${esc(name)}">${esc(name)}</span></td>
+      <td class="num">${s.sequences}</td>
+      <td class="num">${fmtNum(s.total_frames)}</td>
+      <td class="num">${s.frame_share_pct}%</td>
+      <td class="num">${fmtNum(s.total_objects)}</td>
+      <td class="num">${fmtNum(s.unique_tracks)}</td>
+      <td class="num">${fmtNum(c.car)}</td>
+      <td class="num">${fmtNum(c.pedestrian)}</td>
+      <td class="num">${fmtNum(c.cyclist)}</td>
+      <td><div class="bar-bg" title="Car ${pCar}% / Ped ${pPed}% / Cyc ${pCyc}%"><div class="bar-car" style="width:${pCar}%"></div><div class="bar-ped" style="width:${pPed}%"></div><div class="bar-cyc" style="width:${pCyc}%"></div></div></td>
+      <td class="num">${fmtNum(s.qc_flag_count)}</td>
+    </tr>`;
+  }).join("");
+
+  seqBody.innerHTML = (eda.sequences || []).map(q => {
+    const c = q.class_counts || {};
+    const sl = q.slice_counts || {};
+    return `<tr>
+      <td class="mono"><strong>${esc(q.seq_id)}</strong></td>
+      <td><span class="split-badge split-${esc(q.split)}">${esc(q.split)}</span></td>
+      <td class="num">${fmtNum(q.total_frames)}</td>
+      <td class="num">${fmtNum(q.labeled_frames)}</td>
+      <td class="num">${fmtNum(q.total_objects)}</td>
+      <td class="num">${fmtNum(q.unique_tracks)}</td>
+      <td class="num">${fmtNum(c.car)}</td>
+      <td class="num">${fmtNum(c.pedestrian)}</td>
+      <td class="num">${fmtNum(c.cyclist)}</td>
+      <td class="num">${fmtNum(sl.easy)} / ${fmtNum(sl.moderate)} / ${fmtNum(sl.hard)}</td>
+      <td class="num">${fmtNum(sl.far)}</td>
+      <td class="num">${fmtNum(q.qc_flag_count)}</td>
+    </tr>`;
+  }).join("");
+}
+
+function renderQC(data) {
+  const eda = data.eda_summary;
+  const fallback = data.qc_report;
+  const banner = document.getElementById("qc-mode-banner");
+  const ruleCards = document.getElementById("qc-rule-cards");
+  const ruleSelect = document.getElementById("qc-filter-rule");
+
+  let byRule = {};
+  if (eda && eda.qc_summary) {
+    byRule = eda.qc_summary.by_rule || {};
+    ALL_QC_FLAGS = eda.qc_flags_sample || [];
+    banner.className = "banner " + (eda.qc_mode === "full_lidar_and_metadata" ? "ok" : "");
+    banner.textContent = `QC source: Real KITTI Tracking (${eda.qc_mode}). Showing up to ${ALL_QC_FLAGS.length} sampled flags` + (eda.qc_flags_truncated ? " (truncated from full total)." : ".");
+  } else if (fallback && fallback.summary) {
+    byRule = fallback.summary.by_rule || {};
+    ALL_QC_FLAGS = fallback.flags || [];
+    banner.className = "banner";
+    banner.textContent = "QC source: Fallback qc_report.json.";
+  } else {
+    ALL_QC_FLAGS = [];
+    banner.className = "banner";
+    banner.textContent = "No QC flags loaded yet.";
+  }
+
+  ruleCards.innerHTML = Object.entries(byRule).map(([r, cnt]) =>
+    `<div class="card"><h3>${esc(r)}</h3><div class="kpi">${fmtNum(cnt)}</div></div>`
+  ).join("") || `<div class="card"><h3>Status</h3><div class="kpi">0 flags</div></div>`;
+
+  const currentVal = ruleSelect.value;
+  ruleSelect.innerHTML = `<option value="">All Rules</option>` + Object.keys(byRule).map(r => `<option value="${esc(r)}">${esc(r)}</option>`).join("");
+  ruleSelect.value = currentVal;
+  applyQCFilters();
+}
+
+function applyQCFilters() {
+  const rule = document.getElementById("qc-filter-rule").value;
+  const sev = document.getElementById("qc-filter-sev").value;
+  const seq = document.getElementById("qc-filter-seq").value.trim();
+
+  const filtered = ALL_QC_FLAGS.filter(f =>
+    (!rule || f.rule_id === rule) &&
+    (!sev || f.severity === sev) &&
+    (!seq || String(f.seq_id).includes(seq))
+  );
+  document.getElementById("qc-count-pill").textContent = `${filtered.length} flags shown`;
+  document.getElementById("qc-tbody").innerHTML = filtered.slice(0, 300).map(f => `<tr>
+    <td class="mono">${esc(f.seq_id)}</td>
+    <td class="num">${f.frame_id}</td>
+    <td class="num">${f.track_id}</td>
+    <td class="mono">${esc(f.rule_id)}</td>
+    <td class="sev-${esc(f.severity)}">${esc(f.severity)}</td>
+    <td>${esc(f.message)}</td>
+  </tr>`).join("");
+}
+["qc-filter-rule", "qc-filter-sev", "qc-filter-seq"].forEach(id => {
+  document.getElementById(id).addEventListener("input", applyQCFilters);
+});
+
+function renderRuns(data) {
+  const list = document.getElementById("runs-list");
+  const runs = data.recent_runs || [];
+  if (!runs.length) {
+    list.innerHTML = `<div style="padding:14px;" class="muted">No RunManifests found.</div>`;
+    return;
+  }
+  list.innerHTML = runs.map((r, i) => `
+    <div class="run-item ${i===0?'selected':''}" data-run-id="${esc(r.run_id)}">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <strong>${esc(r.command)}</strong>
+        <span class="pill ${r.status==='success'?'ok':'err'}">${esc(r.status)}</span>
+      </div>
+      <div class="mono muted" style="font-size:11px;">${esc(r.run_id)}</div>
+      <div class="muted" style="font-size:11px;">${r.duration_sec ?? "-"}s · git ${(r.git_sha||"").slice(0,7)}</div>
+    </div>
+  `).join("");
+
+  list.querySelectorAll(".run-item").forEach(el => {
+    el.addEventListener("click", () => {
+      list.querySelectorAll(".run-item").forEach(x => x.classList.remove("selected"));
+      el.classList.add("selected");
+      loadRunLog(el.dataset.runId);
+    });
+  });
+  loadRunLog(runs[0].run_id);
+}
+
+async function loadRunLog(runId) {
+  const run = (STATE?.recent_runs || []).find(r => r.run_id === runId);
+  document.getElementById("selected-run-title").textContent = runId;
+  const st = document.getElementById("selected-run-status");
+  st.textContent = run ? run.status : "-";
+  st.className = "pill " + (run?.status === "success" ? "ok" : "err");
+  document.getElementById("selected-run-meta").textContent = run
+    ? `cmd=${run.command} | python=${run.python_version} | git=${(run.git_sha||"").slice(0,7)} (dirty=${run.git_dirty}) | cfg=${(run.config_sha256?.bundle_sha256||"n/a").slice(0,12)}`
+    : "";
+  const box = document.getElementById("run-log-box");
+  box.textContent = "Loading JSONL log...";
+  try {
+    const res = await fetch(`/api/runs/${encodeURIComponent(runId)}/log`);
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    const data = await res.json();
+    box.textContent = (data.lines || []).map(l => JSON.stringify(l)).join("\n") || "(empty log)";
+  } catch (err) {
+    box.textContent = "Failed to load log: " + err;
+  }
+}
+
+async function refreshState() {
+  const res = await fetch("/api/state");
+  STATE = await res.json();
+  renderHeader(STATE);
+  renderEDA(STATE);
+  renderQC(STATE);
+  renderRuns(STATE);
+}
+document.getElementById("refresh-btn").addEventListener("click", refreshState);
+refreshState();
+</script>
+</body>
+</html>

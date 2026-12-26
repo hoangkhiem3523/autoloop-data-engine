@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ## [Unreleased]
 
+### Added
+- **Real KITTI Tracking EDA & Balance Analyzer:** `src/autoloop/data/eda.py` and `autoloop eda`
+  reporting per-sequence/per-split frame counts (via `oxts/`), class mix, difficulty slices,
+  ignored classes, and automated split-balance warnings.
+- **Metadata-Only Auto-QC Support:** `run_sequence_qc()` skips LiDAR-only checks cleanly when
+  `velodyne/` is absent while keeping 2D/3D projection and temporal consistency rules active.
+- **Ultralytics YOLO Exporter & Colab Seed Trainer:** `src/autoloop/data/yolo_export.py`,
+  `autoloop export-yolo`, and `training/colab/01_train_yolo11_seed.py` with deterministic
+  sequence-isolated splits and `selection_sha256` fingerprinting.
+- **Local Web Control Tower:** Zero-dependency `src/autoloop/ui/server.py` (`autoloop ui`)
+  serving live KITTI EDA, Auto-QC inspector, `RunManifest` / JSONL log viewer, and Week 1 playbook.
+- **Updated KITTI Archive Verification:** Exact S3 sizes and `metadata_ready` status reporting in
+  `download_kitti.py` and `autoloop doctor`.
+
 <!-- Add upcoming changes under Added / Changed / Deprecated / Removed / Fixed / Security -->
 
 ## [0.1.0] - 2026-12-27

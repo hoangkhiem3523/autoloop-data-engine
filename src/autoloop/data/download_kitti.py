@@ -19,11 +19,11 @@ KITTI_TRACKING_URLS: dict[str, str] = {
 }
 
 ESTIMATED_SIZE_MB: dict[str, str] = {
-    "calib": "~1 MB",
-    "label_2": "~2 MB",
-    "oxts": "~1 MB",
-    "image_2": "~15 GB",
-    "velodyne": "~35 GB",
+    "calib": "0.09 MB",
+    "label_2": "2.15 MB",
+    "oxts": "7.97 MB",
+    "image_2": "14.7 GB",
+    "velodyne": "34.3 GB",
 }
 
 EXPECTED_TRAIN_SEQUENCES: tuple[str, ...] = tuple(f"{i:04d}" for i in range(21))
@@ -137,9 +137,19 @@ def verify_kitti_tracking_layout(root_dir: Path) -> dict[str, Any]:
     ]
 
     all_ok = not any([calib_missing, label_missing, oxts_missing, image_missing, velo_missing])
+    metadata_ready = not any([calib_missing, label_missing, oxts_missing])
+    total = len(EXPECTED_TRAIN_SEQUENCES)
     return {
         "root_dir": str(root_dir),
         "ready": all_ok,
+        "metadata_ready": metadata_ready,
+        "counts": {
+            "calib": f"{total - len(calib_missing)}/{total}",
+            "label_02": f"{total - len(label_missing)}/{total}",
+            "oxts": f"{total - len(oxts_missing)}/{total}",
+            "image_02": f"{total - len(image_missing)}/{total}",
+            "velodyne": f"{total - len(velo_missing)}/{total}",
+        },
         "missing": {
             "calib": calib_missing,
             "label_02": label_missing,
