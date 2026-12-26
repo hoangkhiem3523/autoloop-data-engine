@@ -1,0 +1,21 @@
+# Development Log — AutoLoop Data Engine
+
+## Milestone 0 · 2026-12-27 (Project Bootstrap & Core Foundation)
+- **Goal:** Establish production-grade monorepo, frozen configs, structured logging, verified KITTI geometry, sequence-level splitting, synthetic offline fixture, Auto-QC rules, model adapters, CI, and unit tests.
+- **Environment:** Windows, Python 3.11.18, `uv 0.13.15`, Node v22.24.0, RTX 3050 Laptop (4 GB VRAM), 16 GB RAM, `D:` 860 GB free.
+- **Key Decisions:** Recorded in [`DECISIONS.md`](../../DECISIONS.md) (`ADR-001` through `ADR-006`).
+- **Next Actions (Week 1 Day 1):**
+  1. Run `uv run autoloop download-kitti --dry-run --probe-remote` to inspect exact KITTI Tracking archive sizes.
+  2. Download lightweight metadata first (`calib,label_2,oxts`) with `--execute --extract`, then `image_2` and `velodyne`.
+  3. Upload/run `training/colab/00_env_smoke_test.py` on Colab to verify GPU tier and PyTorch/Ultralytics/ONNX readiness.
+
+---
+
+## Session Log Template
+
+### YYYY-MM-DD · Week X Day Y
+- **Focus:**
+- **Commands Run & Run IDs:**
+- **Metrics / Observations:**
+- **Blockers / Deviations:**
+- **Next Step:**

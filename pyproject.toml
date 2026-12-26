@@ -1,0 +1,54 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "autoloop-data-engine"
+version = "0.1.0"
+description = "Closed-Loop Multimodal Data Engine for Autonomous Perception (2D+VLM -> 3D LiDAR-Camera)"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "Hoang Sy Khiem", email = "hoangsikhiem3523@gmail.com" }]
+dependencies = [
+    "numpy>=1.26,<2.1",
+    "scipy>=1.13",
+    "pyyaml>=6.0",
+    "pydantic>=2.7",
+    "typer>=0.12",
+    "rich>=13.7",
+    "pillow>=10.3",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.2",
+    "pytest-cov>=5.0",
+    "ruff>=0.6",
+]
+train = [
+    "ultralytics>=8.3",
+    "onnx>=1.16",
+    "onnxruntime>=1.19",
+]
+api = [
+    "fastapi>=0.115",
+    "uvicorn>=0.30",
+]
+
+[project.scripts]
+autoloop = "autoloop.cli:app"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/autoloop"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]

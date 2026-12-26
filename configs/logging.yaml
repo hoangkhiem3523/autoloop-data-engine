@@ -1,0 +1,6 @@
+# Structured Logging & RunManifest Configuration
+level: "INFO"
+log_dir: "logs/runs"
+manifest_dir: "logs/manifests"
+console_rich: true
+jsonl_enabled: true

@@ -1,0 +1,115 @@
+# AutoLoop Data Engine
+
+> **Closed-Loop Multimodal Data Engine for Autonomous Perception** — *2D + VLM → 3D LiDAR–Camera*
+
+AutoLoop is an end-to-end, config-driven **Data-Centric ↔ Model-Centric** pipeline built on public autonomous driving data (**KITTI Tracking** + **nuScenes v1.0-mini** OOD stress test). Instead of labeling every frame blindly, AutoLoop automatically mines the hardest 15–20% failure cases using **uncertainty**, **LiDAR depth consistency**, and a **gated VLM critic**, routes them to a fast **Review-by-Exception** tool, retrains the student detector across Active Learning rounds, validates slice-based regression gates, and benchmarks **ONNX FP16/INT8** deployment.
+
+---
+
+## Architecture Overview
+
+```mermaid
+flowchart LR
+    DATA["KITTI Tracking<br/>21 seqs · 2D + LiDAR + Calib + OxTS"] --> SPLIT["Frozen Sequence Split<br/>Pool (13) · Val (4) · Golden Test (4)"]
+    SPLIT --> STU["1. Student Pre-label<br/>Stage 1: YOLO11s<br/>Stage 2: + PointPillars 3D"]
+    STU --> F1["2A. Cheap Local Gate (0 CU)<br/>Entropy + LiDAR Depth / Auto-QC<br/>Filters ~70% easy frames"]
+    F1 -->|"Top 30% suspicious"| F2["2B. VLM Critic (Colab)<br/>Qwen2.5-VL-3B / 7B-4bit<br/>Cross-Modal Disagreement"]
+    F2 -->|"Top 15% hardest"| TOOL["3. Review Tool (Local)<br/>FastAPI + React/Three.js<br/>ROI Multi-Frame + Multi-Sweep"]
+    TOOL -->|"Gold GT + Replay"| TRAIN["4. Fine-Tune Loop (Colab)<br/>Active Learning vs Random Baseline"]
+    TRAIN --> EVAL["5. Slice Eval & ONNX Gate<br/>Easy/Mod/Hard/Far/Occl + OOD<br/>ONNX FP32/FP16/INT8"]
+    EVAL -->|"Pass Regression Gate"| STU
+```
+
+---
+
+## Quickstart (Local — CPU / 4 GB GPU, 0 Colab CU)
+
+```bash
+# 1. Install core + dev dependencies with uv
+uv sync --extra dev
+
+# 2. Check environment, configs, SHA-256 fingerprints, GPU & dataset status
+uv run autoloop doctor
+
+# 3. Validate strictly disjoint sequence-level split (13 / 4 / 4)
+uv run autoloop split
+
+# 4. Run offline synthetic end-to-end smoke test (geometry + slices + Auto-QC + JSONL logs)
+uv run autoloop demo-synthetic
+
+# 5. Run lint & unit test suite
+uv run ruff check src tests
+uv run pytest -v
+```
+
+Every `autoloop` command automatically emits:
+- Structured JSONL execution log: `logs/runs/<run_id>.jsonl`
+- Reproducible audit manifest (Git SHA, dirty flag, config SHA-256, metrics): `logs/manifests/<run_id>.json`
+
+---
+
+## Two-Stage Roadmap (8 Weeks · 2–3h/Evening)
+
+- **Stage 1 (Weeks 1–4) — Multimodal 2D + LiDAR-Depth + VLM Closed-Loop MVP**
+  - Week 1: KITTI Tracking setup, verified 3D↔2D geometry, frozen sequence split, Auto-QC, Seed `YOLO11s`.
+  - Week 2: Two-stage mining (local uncertainty + LiDAR depth → gated `Qwen2.5-VL` critic) + temporal diversity.
+  - Week 3: Fast Review-by-Exception web tool + 3 Active Learning rounds vs. Random baseline.
+  - Week 4: ONNX FP32/FP16/INT8 benchmark, slice regression gate, `nuScenes` Night/Rain OOD test, live demo.
+- **Stage 2 (Weeks 5–8) — 3D LiDAR–Camera Closed-Loop & Multi-Frame Engine**
+  - Week 5: Colab `spconv-cu124` + `OpenPCDet` smoke test & 3D Seed `PointPillars`.
+  - Week 6: 3D↔2D Cross-Modal Critic + temporal track Auto-QC (ID-switch / teleport / size jitter).
+  - Week 7: ROI-only WebGL scissor rendering + Track-Local Multi-Sweep + performance trace benchmarks.
+  - Week 8: 3 Active Learning 3D rounds vs. Random baseline + engineering trade-offs report.
+
+See [`docs/master_plan.md`](docs/master_plan.md) for full weekly exit criteria and CU budget.
+
+---
+
+## Experiment Results (Single Source of Truth)
+
+All numbers are tracked exclusively in [`EXPERIMENTS.md`](EXPERIMENTS.md). No simulated or placeholder metrics are ever committed.
+
+| Stage | Experiment | Status |
+| :--- | :--- | :---: |
+| Stage 1 | Seed `YOLO11s` (10% `train_pool`) | Pending |
+| Stage 1 | AL Rounds 1–3 vs Random Rounds 1–3 | Pending |
+| Stage 1 | ONNX FP32 / FP16 / INT8 Latency & mAP | Pending |
+| Stage 1 | OOD Stress Test (`nuScenes` Night / Rain) | Pending |
+| Stage 2 | `PointPillars` 3D AL Rounds 1–3 vs Random | Pending |
+
+---
+
+## Zero-Leak & Reproducibility Policy
+
+1. **Strict Public Data Only:** Only public datasets (`KITTI Tracking`, `nuScenes v1.0-mini`) are used. No proprietary company data or code.
+2. **Sequence-Level Split Lock:** `train_pool` (13 seqs), `val` (4 seqs), and `golden_test` (4 seqs) are strictly disjoint and validated by automated assertions and unit tests.
+3. **Config-Driven & Fingerprinted:** All thresholds live in `configs/*.yaml`; every run embeds exact SHA-256 digests in its `RunManifest`.
+4. **No Unverified Artifacts in Git:** Datasets, weights, `.onnx`, `.bin`, `.zip`, and runtime logs are excluded via `.gitignore`.
+
+---
+
+## Repository Structure
+
+```text
+autoloop-data-engine/
+├── .github/workflows/ci.yml      # Ruff + Pytest + synthetic CLI smoke test
+├── configs/                      # Frozen YAML configs (dataset, active_learning, logging)
+├── docs/                         # Master plan, data contract, daily dev log
+├── eval/                         # (Stage 1 Wk4) Slice evaluation & regression gate
+├── logs/                         # Runtime JSONL logs & RunManifest JSONs (gitignored)
+├── notebooks/                    # Exploratory & ablation notebooks
+├── src/autoloop/
+│   ├── cli.py                    # Typer CLI (doctor, split, demo-synthetic, qc, download-kitti)
+│   ├── config.py                 # Pydantic validation + SHA-256 fingerprinting
+│   ├── logging_utils.py          # JsonlFormatter + RunContext + RunManifest
+│   ├── core/                     # schemas.py, geometry.py, splits.py
+│   ├── data/                     # kitti_tracking.py, download_kitti.py
+│   ├── qc/                       # rules.py (6 deterministic geometry & temporal QC rules)
+│   └── models/                   # base.py (swappable 2D, 3D, VLM adapter interfaces)
+├── tests/                        # Exhaustive pytest suite (geometry, splits, QC, logging, CLI)
+├── tool/                         # (Stage 1 Wk3 / Stage 2 Wk7) Review-by-Exception app
+├── training/colab/               # Cloud GPU smoke test & training runners
+├── DECISIONS.md                  # Architecture Decision Records (ADR-001 -> ADR-006)
+├── EXPERIMENTS.md                # Single Source of Truth experiment log
+└── pyproject.toml                # PEP 621 packaging & uv config
+```

@@ -1,0 +1,27 @@
+# Active Learning & 2-Stage Mining Configuration
+seed: 42
+
+# Cumulative fractions of train_pool labeled across Active Learning rounds
+rounds: [0.10, 0.20, 0.30]
+
+# Temporal anti-redundancy spacing (prevents picking 100 adjacent frames of the same jam)
+temporal_min_stride_frames: 5
+
+# Stage 2 VLM Critic gate: run expensive VLM only on top 30% suspicious frames (~70% CU/token savings)
+vlm_gate_top_fraction: 0.30
+
+# Composite hard-sample acquisition weights (must sum to 1.0)
+scoring_weights:
+  uncertainty: 0.40
+  lidar_depth_anomaly: 0.30
+  vlm_disagreement: 0.30
+
+# Human Review-by-Exception budget per round
+human_review_top_fraction: 0.15
+
+# Replay mix ratio to prevent catastrophic forgetting (1.0 = include all prior Gold GT rounds)
+replay_mix_ratio: 1.0
+
+# Automated regression gate before promoting a new student checkpoint
+regression_gate:
+  max_easy_map_drop: 0.005
