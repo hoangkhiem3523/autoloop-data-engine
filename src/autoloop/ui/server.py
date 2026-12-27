@@ -74,6 +74,209 @@ def read_run_log_lines(
     return lines
 
 
+_CANONICAL_STAGE1_RUNS: tuple[tuple[str, str, str, int], ...] = (
+    ("seed10", "Seed YOLO11s", "seed", 10),
+    ("r2_rand", "Random R2", "random", 20),
+    ("r2_al", "AutoLoop AL R2", "al", 20),
+    ("r3_rand", "Random R3", "random", 30),
+    ("r3_al", "AutoLoop AL R3", "al", 30),
+)
+_OOD_MODEL_IDS: tuple[str, ...] = ("seed10", "r2_al", "r3_al")
+
+
+def _nested_get(data: dict[str, Any] | None, *keys: str) -> Any:
+    cur: Any = data
+    for key in keys:
+        if not isinstance(cur, dict):
+            return None
+        cur = cur.get(key)
+    return cur
+
+
+def _load_stage1_summary(runs_dir: Path) -> dict[str, Any]:
+    """Aggregate Stage 1 AL, nuScenes OOD, 4D offboard, and SEA audit artifacts."""
+    al_runs: list[dict[str, Any]] = []
+    for run_id, label, method, pool_pct in _CANONICAL_STAGE1_RUNS:
+        val = _safe_read_json(runs_dir / f"eval_{run_id}_val.json")
+        test = _safe_read_json(runs_dir / f"eval_{run_id}_test.json")
+        if val is None and test is None:
+            continue
+        dec_rel = _safe_read_json(runs_dir / f"decision_release_{run_id}.json")
+        gate = _nested_get(test, "regression_gate")
+        gate_passed = gate.get("passed") if isinstance(gate, dict) else None
+        easy_delta = _nested_get(gate, "deltas", "easy") if isinstance(gate, dict) else None
+        al_runs.append(
+            {
+                "run_id": run_id,
+                "label": label,
+                "method": method,
+                "pool_pct": pool_pct,
+                "val_mAP50": _nested_get(val, "overall", "mAP50"),
+                "test_mAP50": _nested_get(test, "overall", "mAP50"),
+                "test_easy": _nested_get(test, "slices", "easy", "mAP50"),
+                "test_hard": _nested_get(test, "slices", "hard", "mAP50"),
+                "test_occluded": _nested_get(test, "slices", "occluded", "mAP50"),
+                "test_far": _nested_get(test, "slices", "far", "mAP50"),
+                "test_small": _nested_get(test, "slices", "small", "mAP50"),
+                "test_cyclist": _nested_get(test, "overall", "per_class", "cyclist", "ap50"),
+                "gate_passed": gate_passed,
+                "easy_delta": easy_delta,
+                "release_verdict": _nested_get(dec_rel, "release", "verdict"),
+            }
+        )
+
+    nuscenes_ood: list[dict[str, Any]] = []
+    for model_id in _OOD_MODEL_IDS:
+        ood = _safe_read_json(runs_dir / f"nuscenes_ood_{model_id}.json")
+        if ood is None:
+            continue
+        nuscenes_ood.append(
+            {
+                "model_id": model_id,
+                "overall_mAP50": _nested_get(ood, "overall", "mAP50"),
+                "overall_gt": _nested_get(ood, "overall", "gt_count"),
+                "overall_frames": _nested_get(ood, "overall", "frames"),
+                "day_mAP50": _nested_get(ood, "by_condition", "day", "mAP50"),
+                "day_frames": _nested_get(ood, "by_condition", "day", "frames"),
+                "night_mAP50": _nested_get(ood, "by_condition", "night", "mAP50"),
+                "night_frames": _nested_get(ood, "by_condition", "night", "frames"),
+                "night_after_rain_mAP50": _nested_get(
+                    ood, "by_condition", "night_after_rain", "mAP50"
+                ),
+                "night_after_rain_frames": _nested_get(
+                    ood, "by_condition", "night_after_rain", "frames"
+                ),
+                "night_vs_day_delta": _nested_get(
+                    ood, "domain_shift", "night_vs_day", "macro_delta_mAP50"
+                ),
+                "rain_vs_day_delta": _nested_get(
+                    ood, "domain_shift", "night_after_rain_vs_day", "macro_delta_mAP50"
+                ),
+            }
+        )
+
+    nusc_eda_raw = _safe_read_json(runs_dir / "nuscenes_eda_summary.json")
+    nuscenes_eda = (
+        {
+            "totals": nusc_eda_raw.get("totals") or {},
+            "scenes_by_condition": nusc_eda_raw.get("scenes_by_condition") or {},
+            "class_counts": nusc_eda_raw.get("class_counts") or {},
+        }
+        if nusc_eda_raw is not None
+        else None
+    )
+
+    off4d_raw = _safe_read_json(runs_dir / "offboard_4d_full21.json")
+    if off4d_raw is None:
+        off4d_raw = _safe_read_json(runs_dir / "offboard_4d_summary.json")
+    offboard_4d: dict[str, Any] | None = None
+    if (
+        off4d_raw is not None
+        and isinstance(off4d_raw.get("reports"), list)
+        and off4d_raw["reports"]
+    ):
+        reports = [r for r in off4d_raw["reports"] if isinstance(r, dict)]
+        if reports:
+            total_tracks = 0
+            static_tracks = 0
+            dynamic_tracks = 0
+            sparse_tracks = 0
+            rescued_tracks = 0
+            jitter_before_w = 0.0
+            jitter_before_n = 0
+            jitter_after_w = 0.0
+            jitter_after_n = 0
+            density_vals: list[float] = []
+            seq_rows: list[dict[str, Any]] = []
+
+            for rep in reports:
+                tr = int(rep.get("tracks_processed") or 0)
+                st = int(rep.get("static_tracks") or 0)
+                dy = int(rep.get("dynamic_tracks") or 0)
+                sm = rep.get("smoothing_summary") or {}
+                ms = rep.get("multisweep_rescue") or {}
+                sp = int(ms.get("sparse_tracks_lt15pts") or 0)
+                rs = int(ms.get("rescued_to_ge15pts") or 0)
+                rr = ms.get("rescue_rate_pct")
+                jb = sm.get("mean_pos_jitter_before_m")
+                ja = sm.get("mean_pos_jitter_after_m")
+                dg = ms.get("mean_density_gain_ratio")
+
+                total_tracks += tr
+                static_tracks += st
+                dynamic_tracks += dy
+                sparse_tracks += sp
+                rescued_tracks += rs
+                if isinstance(jb, (int, float)) and tr > 0:
+                    jitter_before_w += float(jb) * tr
+                    jitter_before_n += tr
+                if isinstance(ja, (int, float)) and tr > 0:
+                    jitter_after_w += float(ja) * tr
+                    jitter_after_n += tr
+                if isinstance(dg, (int, float)):
+                    density_vals.append(float(dg))
+
+                seq_rows.append(
+                    {
+                        "seq_id": str(rep.get("seq_id", "")),
+                        "tracks_processed": tr,
+                        "static_tracks": st,
+                        "dynamic_tracks": dy,
+                        "pos_jitter_before_m": jb,
+                        "pos_jitter_after_m": ja,
+                        "sparse_tracks": sp,
+                        "rescued_tracks": rs,
+                        "rescue_rate_pct": rr,
+                        "mean_density_gain_ratio": dg,
+                    }
+                )
+
+            offboard_4d = {
+                "sequences_count": len(seq_rows),
+                "window_radius": int(off4d_raw.get("window_radius", 2)),
+                "total_tracks": total_tracks,
+                "static_tracks": static_tracks,
+                "dynamic_tracks": dynamic_tracks,
+                "sparse_tracks": sparse_tracks,
+                "rescued_tracks": rescued_tracks,
+                "rescue_rate_pct": (
+                    round(rescued_tracks / sparse_tracks * 100.0, 2) if sparse_tracks > 0 else 0.0
+                ),
+                "mean_pos_jitter_before_m": (
+                    round(jitter_before_w / jitter_before_n, 4) if jitter_before_n > 0 else None
+                ),
+                "mean_pos_jitter_after_m": (
+                    round(jitter_after_w / jitter_after_n, 4) if jitter_after_n > 0 else None
+                ),
+                "mean_density_gain_ratio": (
+                    round(sum(density_vals) / len(density_vals), 2) if density_vals else None
+                ),
+                "sequences": seq_rows,
+            }
+
+    sea_raw = _safe_read_json(runs_dir / "sea_visaitech_audit.json")
+    sea_audit = (
+        {
+            "repo_id": sea_raw.get("repo_id"),
+            "label_files": sea_raw.get("label_files"),
+            "malformed_rows": sea_raw.get("malformed_rows"),
+            "unified_class_counts": sea_raw.get("unified_class_counts") or {},
+            "two_wheeler_share_pct": sea_raw.get("two_wheeler_share_pct"),
+            "note": sea_raw.get("note"),
+        }
+        if sea_raw is not None
+        else None
+    )
+
+    return {
+        "al_runs": al_runs,
+        "nuscenes_ood": nuscenes_ood,
+        "nuscenes_eda": nuscenes_eda,
+        "offboard_4d": offboard_4d,
+        "sea_audit": sea_audit,
+    }
+
+
 def build_dashboard_payload(
     project_root: Path = Path("."),
     config_dir: Path | None = None,
@@ -169,6 +372,7 @@ def build_dashboard_payload(
         "onnx_bench": onnx_bench,
         "review_summary": review_summary,
         "decision_summary": decision_summary,
+        "stage1_summary": _load_stage1_summary(project_root / "logs" / "runs"),
         "recent_runs": recent_runs,
     }
 

@@ -646,7 +646,7 @@
         <span class="nav-idx">04</span><span>Run Ledger</span><span class="nav-cnt" id="cnt-runs">—</span>
       </button>
       <button data-view="playbook" data-idx="05" data-title="Playbook">
-        <span class="nav-idx">05</span><span>Playbook</span><span class="nav-cnt">05</span>
+        <span class="nav-idx">05</span><span>Playbook</span><span class="nav-cnt">06</span>
       </button>
       <button data-view="review" data-idx="06" data-title="Review Gate">
         <span class="nav-idx">06</span><span>Review Gate</span><span class="nav-cnt" id="cnt-review">0</span>
@@ -656,6 +656,9 @@
       </button>
       <button data-view="decision" data-idx="08" data-title="Decision Agent">
         <span class="nav-idx">08</span><span>Decision Agent</span><span class="nav-cnt" id="cnt-decision">—</span>
+      </button>
+      <button data-view="domain" data-idx="09" data-title="4D &amp; Domain">
+        <span class="nav-idx">09</span><span>4D &amp; Domain</span><span class="nav-cnt" id="cnt-domain">—</span>
       </button>
     </nav>
 
@@ -843,53 +846,62 @@
         <div class="spec-list">
           <div class="spec-step">
             <div class="spec-head">
-              <div class="spec-title"><span class="spec-num">STEP 01</span><span>Download KITTI Tracking Images &amp; LiDAR (~49 GB)</span></div>
-              <button class="btn" data-copy="cmd-dl">Copy</button>
-            </div>
-            <code class="cmd" id="cmd-dl">uv run autoloop download-kitti --components image_2,velodyne --backend python --connections 8 --execute --extract
-# Or queue via AB Download Manager:
-uv run autoloop download-kitti --components image_2,velodyne --backend abdm --execute</code>
-            <div class="spec-note">Resumable multi-threaded HTTP Range downloader (8x) or native ABDM CLI queue into data/kitti_tracking/_archives/.</div>
-          </div>
-
-          <div class="spec-step">
-            <div class="spec-head">
-              <div class="spec-title"><span class="spec-num">STEP 02</span><span>Extract Archives &amp; Upgrade Auto-QC to Full LiDAR Mode</span></div>
+              <div class="spec-title"><span class="spec-num">STEP 01</span><span>Verify Dataset &amp; Run Calibrated Full-LiDAR EDA</span></div>
               <button class="btn" data-copy="cmd-eda">Copy</button>
             </div>
-            <code class="cmd" id="cmd-eda">uv run autoloop download-kitti --components image_2,velodyne --extract-only
+            <code class="cmd" id="cmd-eda">uv run autoloop doctor
 uv run autoloop eda</code>
-            <div class="spec-note">Wait until AB Download Manager reaches 100% on both archives before extracting. Refresh this workbench afterwards.</div>
+            <div class="spec-note">Audits all 21 KITTI Tracking sequences (13 train_pool / 4 val / 4 golden_test) with ADR-008 central-core depth QC and ADR-010 skew warnings.</div>
           </div>
 
           <div class="spec-step">
             <div class="spec-head">
-              <div class="spec-title"><span class="spec-num">STEP 03</span><span>Export 10% Seed YOLO11 Dataset (Sequence-Isolated)</span></div>
+              <div class="spec-title"><span class="spec-num">STEP 02</span><span>Export 10% Seed YOLO11 Dataset (Sequence-Isolated)</span></div>
               <button class="btn" data-copy="cmd-yolo">Copy</button>
             </div>
             <code class="cmd" id="cmd-yolo">uv run autoloop export-yolo --pool-fraction 0.10 --with-images --output-dir data/processed/yolo_seed10</code>
-            <div class="spec-note">Stride-diverse sampling across 13 train_pool sequences plus full val and locked golden_test.</div>
+            <div class="spec-note">Stride-diverse sampling across 13 train_pool sequences with real PNG dimensions plus full val and locked golden_test.</div>
           </div>
 
           <div class="spec-step">
             <div class="spec-head">
-              <div class="spec-title"><span class="spec-num">STEP 04</span><span>Train Stage 1 Seed YOLO11s on Google Colab (T4)</span></div>
-              <button class="btn" data-copy="cmd-train">Copy</button>
-            </div>
-            <code class="cmd" id="cmd-train">python training/colab/00_env_smoke_test.py --output env_report.json
-python training/colab/01_train_yolo11_seed.py --data-yaml /content/yolo_seed10/data.yaml --model yolo11s.pt --epochs 30 --imgsz 1280 --batch 16 --seed 42</code>
-            <div class="spec-note">Outputs seed_metrics.json and prints a ready-to-paste EXPERIMENTS.md row.</div>
-          </div>
-
-          <div class="spec-step">
-            <div class="spec-head">
-              <div class="spec-title"><span class="spec-num">STEP 05</span><span>Run Two-Stage Mining &amp; Gated Qwen2.5-VL Critic</span></div>
+              <div class="spec-title"><span class="spec-num">STEP 03</span><span>Two-Stage Active Learning Mining &amp; Gated VLM Critic</span></div>
               <button class="btn" data-copy="cmd-mine">Copy</button>
             </div>
-            <code class="cmd" id="cmd-mine">uv run autoloop mine-demo
-# On Colab (runs ONLY on top 30% gated frames, ~70% CU savings):
+            <code class="cmd" id="cmd-mine">uv run autoloop mine --predictions-json preds.json --output-dir logs/runs
+# Optional Colab Qwen2.5-VL critic (runs ONLY on top 30% gated frames):
 python training/colab/02_run_vlm_critic.py --stage1-gate stage1_gate.json --image-root /content/kitti_tracking/training/image_02 --output-jsonl vlm_critic_outputs.jsonl --model Qwen/Qwen2.5-VL-3B-Instruct</code>
-            <div class="spec-note">Append-safe JSONL output resumes automatically if a Colab session disconnects.</div>
+            <div class="spec-note">Local Stage-1 gate filters 70% easy frames at 0 CU; append-safe JSONL resumes automatically if Colab disconnects.</div>
+          </div>
+
+          <div class="spec-step">
+            <div class="spec-head">
+              <div class="spec-title"><span class="spec-num">STEP 04</span><span>Predict &amp; Slice-Evaluate Against Locked Golden Test</span></div>
+              <button class="btn" data-copy="cmd-eval">Copy</button>
+            </div>
+            <code class="cmd" id="cmd-eval">uv run autoloop predict-yolo --weights logs/runs/stage1_exp/r2_al/weights/best.pt --split golden_test --output logs/runs/preds_r2_al_test.json
+uv run autoloop evaluate --predictions logs/runs/preds_r2_al_test.json --split golden_test --baseline-report logs/runs/eval_seed10_test.json --output logs/runs/eval_r2_al_test.json</code>
+            <div class="spec-note">Applies ADR-007 DontCare IoA and Person IoU ignore masking and checks regression gate easy drop &le; 0.005.</div>
+          </div>
+
+          <div class="spec-step">
+            <div class="spec-head">
+              <div class="spec-title"><span class="spec-num">STEP 05</span><span>Benchmark ONNX Deployment &amp; nuScenes OOD Stress Test</span></div>
+              <button class="btn" data-copy="cmd-onnx">Copy</button>
+            </div>
+            <code class="cmd" id="cmd-onnx">uv run autoloop benchmark-onnx --model logs/runs/stage1_exp/onnx/r2_al_fp32.onnx --imgsz 640 --output logs/runs/onnx_bench_fp32.json
+uv run autoloop eval-nuscenes-ood --weights logs/runs/stage1_exp/r2_al/weights/best.pt --output logs/runs/nuscenes_ood_r2_al.json</code>
+            <div class="spec-note">Measures FP32/INT8 edge latency/FPS and evaluates Day vs Night vs Night_AfterRain domain shift on 404 nuScenes CAM_FRONT keyframes.</div>
+          </div>
+
+          <div class="spec-step">
+            <div class="spec-head">
+              <div class="spec-title"><span class="spec-num">STEP 06</span><span>Run 21-Sequence 4D Offboard &amp; Autonomous Decision Gate</span></div>
+              <button class="btn" data-copy="cmd-decide">Copy</button>
+            </div>
+            <code class="cmd" id="cmd-decide">uv run autoloop offboard-4d --all-sequences --window-radius 2 --output logs/runs/offboard_4d_full21.json
+uv run autoloop decide --mode release --candidate-report logs/runs/eval_r2_al_test.json --baseline-report logs/runs/eval_seed10_test.json --onnx-report logs/runs/onnx_bench_fp32.json</code>
+            <div class="spec-note">OxTS ENU RTS smoothing + Track-Local Multi-Sweep rescue followed by fail-closed PROMOTE / HOLD_FOR_REVIEW / ROLLBACK verification.</div>
           </div>
         </div>
       </section>
@@ -944,13 +956,44 @@ python training/colab/02_run_vlm_critic.py --stage1-gate stage1_gate.json --imag
       <!-- 07 EVAL & GATE -->
       <section id="view-eval" class="view">
         <div id="eval-notice"></div>
-        <div class="telemetry-strip" id="eval-telemetry"></div>
-        <div style="margin-top:18px;">
-          <div class="section-bar">
-            <h2>07.1 / Slice Evaluation &amp; Regression Gate</h2>
-            <span class="mono" style="font-size:11px; color:var(--ink-3);" id="eval-split-label">—</span>
+        <div class="telemetry" id="eval-telemetry"></div>
+
+        <div class="section">
+          <div class="sec-head">
+            <h2>07.1 / Stage 1 Active Learning vs Random Benchmark</h2>
+            <div class="legend">
+              <span class="legend-item"><span class="swatch" style="background:var(--accent)"></span>AutoLoop AL</span>
+              <span class="legend-item"><span class="swatch" style="background:var(--ink-3)"></span>Random Baseline</span>
+            </div>
           </div>
-          <div class="sheet">
+          <div id="eval-al-chart" style="border:1px solid var(--rule); background:var(--surface); padding:12px 16px; margin-bottom:12px;"></div>
+          <div class="table-frame">
+            <table>
+              <thead>
+                <tr>
+                  <th>Run</th>
+                  <th>Method</th>
+                  <th class="num">Pool %</th>
+                  <th class="num">Val mAP@50</th>
+                  <th class="num">Test mAP@50</th>
+                  <th class="num">Test Easy</th>
+                  <th class="num">Hard / Occl</th>
+                  <th class="num">Far / Small</th>
+                  <th class="num">Cyclist AP@50</th>
+                  <th>Gate / Verdict</th>
+                </tr>
+              </thead>
+              <tbody id="eval-al-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="section">
+          <div class="sec-head">
+            <h2>07.2 / Slice Evaluation &amp; Regression Gate</h2>
+            <span class="legend mono" id="eval-split-label">—</span>
+          </div>
+          <div class="table-frame">
             <table>
               <thead>
                 <tr>
@@ -965,16 +1008,19 @@ python training/colab/02_run_vlm_critic.py --stage1-gate stage1_gate.json --imag
             </table>
           </div>
         </div>
-        <div style="margin-top:18px;">
-          <div class="section-bar">
-            <h2>07.2 / ONNX Runtime Deployment Benchmark</h2>
+
+        <div class="section">
+          <div class="sec-head">
+            <h2>07.3 / ONNX Runtime Deployment Benchmark</h2>
           </div>
-          <div class="sheet">
+          <div class="table-frame">
             <table>
               <thead>
                 <tr>
                   <th>Model</th>
                   <th>Provider</th>
+                  <th class="num">Golden mAP@50</th>
+                  <th class="num">Δ mAP</th>
                   <th class="num">Size (MB)</th>
                   <th class="num">Mean (ms)</th>
                   <th class="num">P50 (ms)</th>
@@ -983,6 +1029,29 @@ python training/colab/02_run_vlm_critic.py --stage1-gate stage1_gate.json --imag
                 </tr>
               </thead>
               <tbody id="onnx-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="section">
+          <div class="sec-head">
+            <h2>07.4 / OOD Stress Test (nuScenes v1.0-mini CAM_FRONT)</h2>
+            <span class="legend mono">Shared classes: car · pedestrian · cyclist</span>
+          </div>
+          <div class="table-frame">
+            <table>
+              <thead>
+                <tr>
+                  <th>Model</th>
+                  <th class="num">Overall mAP@50</th>
+                  <th class="num">Day</th>
+                  <th class="num">Night</th>
+                  <th class="num">Night After Rain</th>
+                  <th class="num">Night vs Day Δ</th>
+                  <th class="num">Rain vs Day Δ</th>
+                </tr>
+              </thead>
+              <tbody id="eval-ood-tbody"></tbody>
             </table>
           </div>
         </div>
@@ -1081,6 +1150,62 @@ python training/colab/02_run_vlm_critic.py --stage1-gate stage1_gate.json --imag
           </div>
         </div>
       </section>
+      <!-- 09 4D & DOMAIN -->
+      <section id="view-domain" class="view">
+        <div id="domain-notice"></div>
+        <div class="telemetry" id="domain-telemetry"></div>
+
+        <div class="section">
+          <div class="sec-head">
+            <h2>09.1 / 4D Offboard Auto-Labeling (OxTS ENU RTS + ±2 Multi-Sweep)</h2>
+            <span class="legend mono" id="domain-4d-meta">—</span>
+          </div>
+          <div class="table-frame">
+            <table>
+              <thead>
+                <tr>
+                  <th>Seq</th>
+                  <th class="num">Tracks</th>
+                  <th class="num">Static</th>
+                  <th class="num">Dynamic</th>
+                  <th class="num">Jitter Before (m)</th>
+                  <th class="num">Jitter After (m)</th>
+                  <th class="num">Sparse (&lt;15 pts)</th>
+                  <th class="num">Rescued</th>
+                  <th class="num">Rescue %</th>
+                  <th class="num">Density Gain</th>
+                </tr>
+              </thead>
+              <tbody id="domain-4d-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="section">
+          <div class="sec-head">
+            <h2>09.2 / Cross-Domain Two-Wheeler Gap Audit</h2>
+            <div class="legend">
+              <span class="legend-item"><span class="swatch" style="background:var(--cls-cyc)"></span>Two-Wheeler / Cyclist Share</span>
+            </div>
+          </div>
+          <div class="table-frame">
+            <table>
+              <thead>
+                <tr>
+                  <th>Dataset</th>
+                  <th>Source / Access</th>
+                  <th class="num">Mapped Objects</th>
+                  <th class="num">Two-Wheeler</th>
+                  <th class="num">Share %</th>
+                  <th style="width:160px">Proportion</th>
+                  <th>Notes</th>
+                </tr>
+              </thead>
+              <tbody id="domain-gap-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
     </main>
   </div>
 </div>
@@ -1163,6 +1288,8 @@ function renderChrome(data) {
   document.getElementById("cnt-runs").textContent = fmtNum((data.recent_runs || []).length);
   document.getElementById("cnt-review").textContent = fmtNum(data.review_summary ? data.review_summary.total_reviewed : 0);
   document.getElementById("cnt-eval").textContent = (data.eval_report && data.eval_report.overall) ? fmtDec(data.eval_report.overall.mAP50, 2) : "—";
+  const off4d = data.stage1_summary && data.stage1_summary.offboard_4d;
+  document.getElementById("cnt-domain").textContent = off4d ? fmtNum(off4d.sequences_count) : "—";
 }
 
 function renderEDA(data) {
@@ -1587,19 +1714,214 @@ function renderEval(data) {
   }
 
   if (!ob) {
-    obBody.innerHTML = `<tr><td colspan="7" class="empty-state">No ONNX benchmark yet. Run <code>uv run autoloop benchmark-onnx --model best.onnx</code> or Colab script 03.</td></tr>`;
+    obBody.innerHTML = `<tr><td colspan="9" class="empty-state">No ONNX benchmark yet. Run <code>uv run autoloop benchmark-onnx --model best.onnx</code> or Colab script 03.</td></tr>`;
   } else {
     const variants = ob.variants || [ob];
-    obBody.innerHTML = variants.map(v => `<tr>
+    obBody.innerHTML = variants.map(v => {
+      const dm = v.delta_mAP50_vs_fp32;
+      const dmTxt = dm == null ? "—" : (dm >= 0 ? "+" : "") + Number(dm).toFixed(4);
+      return `<tr>
       <td class="mono">${esc(v.precision || v.model_path || "onnx")}</td>
       <td class="mono">${esc(v.provider || "—")}</td>
+      <td class="num">${fmtDec(v.golden_test_mAP50, 4)}</td>
+      <td class="num">${dmTxt}</td>
       <td class="num">${fmtDec(v.size_mb, 2)}</td>
       <td class="num">${fmtDec(v.mean_ms, 2)}</td>
       <td class="num">${fmtDec(v.p50_ms, 2)}</td>
       <td class="num">${fmtDec(v.p95_ms, 2)}</td>
       <td class="num"><strong>${fmtDec(v.fps, 1)}</strong></td>
+    </tr>`;
+    }).join("");
+  }
+}
+
+function renderStage1Chart(alRuns) {
+  const el = document.getElementById("eval-al-chart");
+  if (!el) return;
+  const pts = (alRuns || []).filter(r => r.test_mAP50 != null);
+  if (!pts.length) {
+    el.innerHTML = `<div class="empty-state" style="padding:14px;">No Stage 1 AL evaluation curves found in logs/runs/.</div>`;
+    return;
+  }
+  const seed = pts.find(r => r.method === "seed");
+  const alSeries = [...(seed ? [seed] : []), ...pts.filter(r => r.method === "al")].sort((a, b) => a.pool_pct - b.pool_pct);
+  const randSeries = [...(seed ? [seed] : []), ...pts.filter(r => r.method === "random")].sort((a, b) => a.pool_pct - b.pool_pct);
+  const vals = pts.map(r => Number(r.test_mAP50));
+  const yMin = Math.floor((Math.min(...vals) - 0.015) * 100) / 100;
+  const yMax = Math.ceil((Math.max(...vals) + 0.015) * 100) / 100;
+  const xMin = 10;
+  const xMax = 30;
+  const W = 720, H = 180, padL = 48, padR = 24, padT = 16, padB = 28;
+  const plotW = W - padL - padR, plotH = H - padT - padB;
+  const sx = x => padL + ((x - xMin) / Math.max(1, xMax - xMin)) * plotW;
+  const sy = y => padT + (1 - (y - yMin) / Math.max(0.001, yMax - yMin)) * plotH;
+  const toLine = arr => arr.map(p => `${sx(p.pool_pct).toFixed(1)},${sy(Number(p.test_mAP50)).toFixed(1)}`).join(" ");
+  const yTicks = [yMin, (yMin + yMax) / 2, yMax];
+  const xTicks = [10, 20, 30];
+
+  const gridLines = yTicks.map(t => {
+    const y = sy(t).toFixed(1);
+    return `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="#E4E4E0" stroke-width="1"/>` +
+           `<text x="${padL - 8}" y="${(Number(y) + 3).toFixed(1)}" text-anchor="end" fill="#737880" font-family="IBM Plex Mono, monospace" font-size="10">${t.toFixed(3)}</text>`;
+  }).join("");
+  const xLabels = xTicks.map(t => {
+    const x = sx(t).toFixed(1);
+    return `<line x1="${x}" y1="${padT}" x2="${x}" y2="${H - padB}" stroke="#F4F4F2" stroke-width="1"/>` +
+           `<text x="${x}" y="${H - 8}" text-anchor="middle" fill="#737880" font-family="IBM Plex Mono, monospace" font-size="10">${t}% pool</text>`;
+  }).join("");
+  const alDots = alSeries.map(p => `<circle cx="${sx(p.pool_pct).toFixed(1)}" cy="${sy(Number(p.test_mAP50)).toFixed(1)}" r="3.5" fill="#0F52BA" stroke="#FFFFFF" stroke-width="1"/>`).join("");
+  const randDots = randSeries.map(p => `<circle cx="${sx(p.pool_pct).toFixed(1)}" cy="${sy(Number(p.test_mAP50)).toFixed(1)}" r="3" fill="#737880" stroke="#FFFFFF" stroke-width="1"/>`).join("");
+
+  el.innerHTML = `<div class="mono" style="font-size:10px; color:var(--ink-3); text-transform:uppercase; letter-spacing:0.06em; margin-bottom:4px;">Golden Test mAP@50 vs Train Pool Fraction (YOLO11s, 0 Colab CU)</div>` +
+    `<svg viewBox="0 0 ${W} ${H}" style="width:100%; height:auto; max-height:190px; display:block;">${gridLines}${xLabels}` +
+    (randSeries.length > 1 ? `<polyline fill="none" stroke="#737880" stroke-width="1.5" stroke-dasharray="4 3" points="${toLine(randSeries)}"/>` : "") +
+    (alSeries.length > 1 ? `<polyline fill="none" stroke="#0F52BA" stroke-width="2" points="${toLine(alSeries)}"/>` : "") +
+    `${randDots}${alDots}</svg>`;
+}
+
+function renderStage1Eval(data) {
+  const s1 = data.stage1_summary || {};
+  const alRuns = s1.al_runs || [];
+  renderStage1Chart(alRuns);
+
+  const alBody = document.getElementById("eval-al-tbody");
+  if (!alRuns.length) {
+    alBody.innerHTML = `<tr><td colspan="10" class="empty-state">No Stage 1 AL run artifacts found under logs/runs/.</td></tr>`;
+  } else {
+    alBody.innerHTML = alRuns.map(r => {
+      let gateHtml = `<span class="tag">BASELINE</span>`;
+      if (r.release_verdict) {
+        const vCls = r.release_verdict === "PROMOTE" ? "tag-ok" : (r.release_verdict === "ROLLBACK" ? "tag-err" : "tag-warn");
+        const dTxt = r.easy_delta == null ? "" : ` (${r.easy_delta >= 0 ? "+" : ""}${Number(r.easy_delta).toFixed(4)})`;
+        gateHtml = `<span class="tag ${vCls}">${esc(r.release_verdict)}${esc(dTxt)}</span>`;
+      } else if (r.gate_passed === true) {
+        const dTxt = r.easy_delta == null ? "" : ` (${r.easy_delta >= 0 ? "+" : ""}${Number(r.easy_delta).toFixed(4)})`;
+        gateHtml = `<span class="tag tag-ok">PASS${esc(dTxt)}</span>`;
+      } else if (r.gate_passed === false) {
+        const dTxt = r.easy_delta == null ? "" : ` (${r.easy_delta >= 0 ? "+" : ""}${Number(r.easy_delta).toFixed(4)})`;
+        gateHtml = `<span class="tag tag-err">FAIL${esc(dTxt)}</span>`;
+      }
+      const isChamp = r.run_id === "r2_al";
+      return `<tr>
+        <td class="mono"><strong>${esc(r.run_id)}</strong>${isChamp ? ` <span class="tag tag-ok">CHAMP</span>` : ""}</td>
+        <td>${esc(r.label)}</td>
+        <td class="num">${esc(r.pool_pct)}%</td>
+        <td class="num">${fmtDec(r.val_mAP50, 4)}</td>
+        <td class="num"><strong>${fmtDec(r.test_mAP50, 4)}</strong></td>
+        <td class="num">${fmtDec(r.test_easy, 4)}</td>
+        <td class="num">${fmtDec(r.test_hard, 4)} / ${fmtDec(r.test_occluded, 4)}</td>
+        <td class="num">${fmtDec(r.test_far, 4)} / ${fmtDec(r.test_small, 4)}</td>
+        <td class="num">${fmtDec(r.test_cyclist, 4)}</td>
+        <td>${gateHtml}</td>
+      </tr>`;
+    }).join("");
+  }
+
+  const oodRuns = s1.nuscenes_ood || [];
+  const oodBody = document.getElementById("eval-ood-tbody");
+  if (!oodRuns.length) {
+    oodBody.innerHTML = `<tr><td colspan="7" class="empty-state">No nuScenes OOD reports found. Run <code>uv run autoloop eval-nuscenes-ood</code>.</td></tr>`;
+  } else {
+    oodBody.innerHTML = oodRuns.map(o => {
+      const nDelta = o.night_vs_day_delta;
+      const rDelta = o.rain_vs_day_delta;
+      const fmtDelta = v => v == null ? "—" : (v >= 0 ? "+" : "") + Number(v).toFixed(4);
+      const nCls = nDelta != null && nDelta < -0.10 ? "sev-error" : "";
+      const rCls = rDelta != null && rDelta < -0.10 ? "sev-error" : "";
+      return `<tr>
+        <td class="mono"><strong>${esc(o.model_id)}</strong></td>
+        <td class="num">${fmtDec(o.overall_mAP50, 4)}</td>
+        <td class="num">${fmtDec(o.day_mAP50, 4)}</td>
+        <td class="num">${fmtDec(o.night_mAP50, 4)}</td>
+        <td class="num">${fmtDec(o.night_after_rain_mAP50, 4)}</td>
+        <td class="num ${nCls}">${fmtDelta(nDelta)}</td>
+        <td class="num ${rCls}">${fmtDelta(rDelta)}</td>
+      </tr>`;
+    }).join("");
+  }
+}
+
+function renderDomain(data) {
+  const s1 = data.stage1_summary || {};
+  const off = s1.offboard_4d;
+  const notice = document.getElementById("domain-notice");
+  const tele = document.getElementById("domain-telemetry");
+  const meta = document.getElementById("domain-4d-meta");
+  const body4d = document.getElementById("domain-4d-tbody");
+  const gapBody = document.getElementById("domain-gap-tbody");
+
+  if (!off) {
+    notice.innerHTML = `<div class="notice warn">No 4D offboard report found. Run <code>uv run autoloop offboard-4d --all-sequences --window-radius 2</code>.</div>`;
+    tele.innerHTML = "";
+    meta.textContent = "pending";
+    body4d.innerHTML = `<tr><td colspan="10" class="empty-state">Pending 4D offboard run.</td></tr>`;
+  } else {
+    const jitterPct = (off.mean_pos_jitter_before_m && off.mean_pos_jitter_after_m != null)
+      ? (((off.mean_pos_jitter_after_m - off.mean_pos_jitter_before_m) / off.mean_pos_jitter_before_m) * 100).toFixed(1) + "%"
+      : "—";
+    notice.innerHTML = `<div class="notice"><span><strong>4D OFFBOARD COMPLETE</strong> — ${fmtNum(off.sequences_count)} sequences smoothed in OxTS ENU world frame (±${fmtNum(off.window_radius)} sweeps). Position jitter Δ: <strong>${esc(jitterPct)}</strong>.</span><span class="tag tag-ok">${fmtNum(off.sequences_count)} SEQS</span></div>`;
+    meta.textContent = `window=±${off.window_radius} sweeps · frame=world_oxts_compensated`;
+    tele.innerHTML = `
+      <div class="tele-cell"><div class="tele-label">Sequences</div><div class="tele-val">${fmtNum(off.sequences_count)}</div><div class="tele-sub">KITTI Tracking</div></div>
+      <div class="tele-cell"><div class="tele-label">Total Tracks</div><div class="tele-val">${fmtNum(off.total_tracks)}</div><div class="tele-sub">Unique track IDs</div></div>
+      <div class="tele-cell"><div class="tele-label">Static / Dynamic</div><div class="tele-val">${fmtNum(off.static_tracks)} / ${fmtNum(off.dynamic_tracks)}</div><div class="tele-sub">Motion separation</div></div>
+      <div class="tele-cell"><div class="tele-label">Pos Jitter (m)</div><div class="tele-val">${fmtDec(off.mean_pos_jitter_before_m, 4)}→${fmtDec(off.mean_pos_jitter_after_m, 4)}</div><div class="tele-sub">Weighted mean (${esc(jitterPct)})</div></div>
+      <div class="tele-cell"><div class="tele-label">Sparse Rescued</div><div class="tele-val accent">${fmtDec(off.rescue_rate_pct, 1)}%</div><div class="tele-sub">${fmtNum(off.rescued_tracks)} / ${fmtNum(off.sparse_tracks)} tracks</div></div>
+      <div class="tele-cell"><div class="tele-label">Density Gain</div><div class="tele-val">${fmtDec(off.mean_density_gain_ratio, 2)}×</div><div class="tele-sub">Mean per-seq ratio</div></div>
+    `;
+    body4d.innerHTML = (off.sequences || []).map(q => `<tr>
+      <td class="mono"><strong>${esc(q.seq_id)}</strong></td>
+      <td class="num">${fmtNum(q.tracks_processed)}</td>
+      <td class="num">${fmtNum(q.static_tracks)}</td>
+      <td class="num">${fmtNum(q.dynamic_tracks)}</td>
+      <td class="num">${fmtDec(q.pos_jitter_before_m, 4)}</td>
+      <td class="num">${fmtDec(q.pos_jitter_after_m, 4)}</td>
+      <td class="num">${fmtNum(q.sparse_tracks)}</td>
+      <td class="num">${fmtNum(q.rescued_tracks)}</td>
+      <td class="num">${q.rescue_rate_pct == null ? "—" : fmtDec(q.rescue_rate_pct, 1) + "%"}</td>
+      <td class="num">${q.mean_density_gain_ratio == null ? "—" : fmtDec(q.mean_density_gain_ratio, 2) + "×"}</td>
     </tr>`).join("");
   }
+
+  const gapRows = [];
+  const eda = data.eda_summary;
+  if (eda && eda.totals) {
+    const kObj = Number(eda.totals.total_objects || 0);
+    let kCyc = 0;
+    Object.values(eda.by_split || {}).forEach(s => { kCyc += Number((s.class_counts || {}).cyclist || 0); });
+    const kPct = kObj > 0 ? (kCyc / kObj * 100) : 0;
+    gapRows.push({ name: "KITTI Tracking", source: "Official S3 (21/21)", total: kObj, twoW: kCyc, pct: kPct, note: "Primary train/val/golden_test (cyclist)" });
+  }
+  const neda = s1.nuscenes_eda;
+  if (neda && neda.totals) {
+    const nObj = Number(neda.totals.mapped_objects || 0);
+    const nTwo = Number((neda.class_counts || {}).two_wheeler || 0);
+    const nPct = Number(neda.totals.two_wheeler_share_pct ?? (nObj > 0 ? nTwo / nObj * 100 : 0));
+    gapRows.push({ name: "nuScenes v1.0-mini", source: "Official TGZ (10 scenes)", total: nObj, twoW: nTwo, pct: nPct, note: "Day/Night/Rain OOD stress test" });
+  }
+  const sea = s1.sea_audit;
+  if (sea) {
+    const uc = sea.unified_class_counts || {};
+    const sObj = Object.values(uc).reduce((a, b) => a + Number(b || 0), 0);
+    const sTwo = Number(uc.two_wheeler || 0);
+    const sPct = Number(sea.two_wheeler_share_pct ?? (sObj > 0 ? sTwo / sObj * 100 : 0));
+    gapRows.push({ name: sea.repo_id || "SEA mixed-traffic", source: `HuggingFace (${sea.label_files || 0} files)`, total: sObj, twoW: sTwo, pct: sPct, note: sea.note || "Public ungated SEA YOLO labels" });
+  }
+
+  gapBody.innerHTML = gapRows.length
+    ? gapRows.map(g => {
+      const w = Math.min(100, Math.max(0, Number(g.pct))).toFixed(1);
+      return `<tr>
+        <td class="mono"><strong>${esc(g.name)}</strong></td>
+        <td class="mono">${esc(g.source)}</td>
+        <td class="num">${fmtNum(g.total)}</td>
+        <td class="num">${fmtNum(g.twoW)}</td>
+        <td class="num"><strong>${Number(g.pct).toFixed(2)}%</strong></td>
+        <td><div class="mix-bar" title="Two-wheeler ${w}%"><div class="mix-cyc" style="width:${w}%"></div></div></td>
+        <td class="wrap">${esc(g.note)}</td>
+      </tr>`;
+    }).join("")
+    : `<tr><td colspan="7" class="empty-state">No cross-domain audit summaries loaded yet.</td></tr>`;
 }
 
 document.getElementById("rev-prev-btn").addEventListener("click", () => selectReviewIndex(REVIEW_INDEX - 1));
@@ -1745,6 +2067,8 @@ async function refreshState() {
   renderMining(STATE);
   renderRuns(STATE);
   renderEval(STATE);
+  renderStage1Eval(STATE);
+  renderDomain(STATE);
   await loadReviewQueue();
   await loadDecisionState();
 }
