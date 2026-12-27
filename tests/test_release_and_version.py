@@ -29,7 +29,7 @@ def test_repo_version_sync() -> None:
     synced, versions = mod.check_version_sync(Path("."))
     assert synced, f"Version mismatch: {versions}"
     assert set(versions.values()) == {autoloop.__version__}
-    assert autoloop.__version__ == "0.1.0"
+    assert mod.parse_semver(autoloop.__version__) >= (0, 2, 0)
 
 
 def test_bump_semver_rules() -> None:
@@ -46,6 +46,8 @@ def test_bump_semver_rules() -> None:
 
 def test_bump_project_version_dry_run_and_apply(tmp_path: Path) -> None:
     mod = _load_bump_module()
+    current = autoloop.__version__
+    expected_next = mod.bump_semver(current, "minor")
     # Mirror the 3 versioned files into tmp_path
     shutil.copy("pyproject.toml", tmp_path / "pyproject.toml")
     init_dst = tmp_path / "src" / "autoloop" / "__init__.py"
@@ -57,25 +59,25 @@ def test_bump_project_version_dry_run_and_apply(tmp_path: Path) -> None:
     # Dry run leaves disk untouched
     dry = mod.bump_project_version(tmp_path, "minor", dry_run=True, release_date="2026-12-28")
     assert dry["mode"] == "dry-run"
-    assert dry["new_version"] == "0.2.0"
+    assert dry["new_version"] == expected_next
     synced_after_dry, versions_dry = mod.check_version_sync(tmp_path)
-    assert synced_after_dry and versions_dry["pyproject.toml"] == "0.1.0"
+    assert synced_after_dry and versions_dry["pyproject.toml"] == current
 
     # Apply updates all 3 files cleanly and keeps Unreleased on top
     applied = mod.bump_project_version(tmp_path, "minor", dry_run=False, release_date="2026-12-28")
     assert applied["mode"] == "applied"
     synced_after, versions_after = mod.check_version_sync(tmp_path)
     assert synced_after
-    assert set(versions_after.values()) == {"0.2.0"}
+    assert set(versions_after.values()) == {expected_next}
 
     changelog_text = changelog_dst.read_text(encoding="utf-8")
     assert "## [Unreleased]" in changelog_text
-    assert "## [0.2.0] - 2026-12-28" in changelog_text
-    assert changelog_text.index("## [Unreleased]") < changelog_text.index("## [0.2.0]")
+    assert f"## [{expected_next}] - 2026-12-28" in changelog_text
+    assert changelog_text.index("## [Unreleased]") < changelog_text.index(f"## [{expected_next}]")
 
     # Duplicate release heading must fail
     with pytest.raises(ValueError, match="already exists"):
-        mod.promote_changelog(changelog_text, "0.2.0", "2026-12-29")
+        mod.promote_changelog(changelog_text, expected_next, "2026-12-29")
 
 
 def test_cli_version_flags_and_subcommand() -> None:

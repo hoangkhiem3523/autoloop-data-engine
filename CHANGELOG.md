@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ## [Unreleased]
 
+<!-- Add upcoming changes under Added / Changed / Deprecated / Removed / Fixed / Security -->
+
+## [0.2.0] - 2026-12-27
+
 ### Added
 - **Real KITTI Tracking EDA & Balance Analyzer:** `src/autoloop/data/eda.py` and `autoloop eda`
   reporting per-sequence/per-split frame counts (via `oxts/`), class mix, difficulty slices,
@@ -74,6 +78,16 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
     full 21-sequence 4D Offboard (`840` tracks), and ungated SEA mixed-traffic audit
     (`visaitech/vehicle-mixed-traffic-detection`: `57.04%` two-wheeler).
   - Round 3 Red-Team Audit (`R3-01`..`R3-14`) remediated and logged in `docs/logs/red_team_audit.md`.
+- **Control Tower UI Stage 1 Completion (Views `01`–`09`):**
+  - Added `_load_stage1_summary()` in `src/autoloop/ui/server.py` exposing `al_runs`,
+    `nuscenes_ood`, `nuscenes_eda`, compact `offboard_4d` (without raw `sample_tracks`),
+    and `sea_audit` under `/api/state`.
+  - Extended View `07 Eval & Gate` with `07.1` AL vs Random benchmark table and inline SVG curve,
+    `Golden mAP@50` / `Δ mAP` ONNX columns, and `07.4` `nuScenes` OOD Day/Night/Rain table.
+  - Added View `09 4D & Domain` (21-sequence 4D Offboard telemetry + cross-domain two-wheeler gap
+    audit) and refreshed View `05 Playbook` (`STEP 01`–`STEP 06`).
+  - Added `tests/test_ui_stage1_views.py` covering backend aggregation, live HTTP endpoints,
+    and `DESIGN.md` hygiene checks.
 
 ### Changed
 - **Industrial Technical Light UI Redesign:** Added `DESIGN.md` (drafting-paper `#FAFAFA`, carbon
@@ -88,14 +102,14 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
   cumulative review ledger merging with rejected-replay purge, `raw_decode` VLM JSON extraction
   ignoring preamble footnotes, single-pass LiDAR projection in `stage1_filter.py`, connection-scoped
   parallel download segment names, duplicate `track_id` Auto-QC rule, and camera-frame depth culling.
+- Fixed broken legacy CSS class names in Control Tower View `07 Eval & Gate`
+  (`.telemetry-strip` -> `.telemetry`, `.section-bar` -> `.sec-head`, `.sheet` -> `.table-frame`).
 
 ### Security
 - Hardened `safe_extract_tar_gz` against TarSlip, symlinks, hardlinks, device nodes, and prefix
   escapes (`RT-01`); added `Host`/`Origin`/`X-AutoLoop-Token` CSRF/`Content-Type` checks, strict
   `1..1_048_576` byte body cap, and `train_pool` allowlist locking on Review Gate endpoints
   (`RT-04`, `RT-05`, `RT-06`); validated HuggingFace `repo_id` and YOLO audit paths (`RT-21`).
-
-<!-- Add upcoming changes under Added / Changed / Deprecated / Removed / Fixed / Security -->
 
 ## [0.1.0] - 2026-12-27
 

@@ -76,6 +76,13 @@
 
 ---
 
+## Stage 1 Release `v0.2.0` · 2026-12-27 (Control Tower Views `01`–`09`, Release Hygiene & GitHub Push)
+- **Backend (`src/autoloop/ui/server.py`):** Added `_load_stage1_summary()` to `/api/state` aggregating the 5 Stage 1 AL/Random eval runs + nested `decision_release_*` verdicts, `nuScenes` OOD + EDA summaries, compact 21-sequence `offboard_4d` metrics (stripped of `sample_tracks`), and `sea_visaitech_audit.json`.
+- **Frontend (`src/autoloop/ui/dashboard.html`):** Fixed broken CSS classes in View `07` (`.telemetry-strip` / `.section-bar` / `.sheet`), added `07.1` AL vs Random benchmark table + inline SVG curve, ONNX `Golden mAP@50` / `Δ mAP` columns, `07.4` `nuScenes` OOD table, new View `09 4D & Domain`, and updated View `05 Playbook` (`STEP 01`–`STEP 06`). Strictly follows `DESIGN.md`.
+- **Tests & Docs:** Added `tests/test_ui_stage1_views.py`, made `tests/test_release_and_version.py` version-dynamic, synced `README.md`, `CHANGELOG.md`, and bumped SemVer `0.1.0 -> 0.2.0` (annotated tag `v0.2.0`).
+
+---
+
 ## Session Log Template
 
 ### YYYY-MM-DD · Week X Day Y

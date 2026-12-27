@@ -1,6 +1,6 @@
 # AutoLoop Data Engine
 
-![Version](https://img.shields.io/badge/version-v0.1.0-0EA5E9)
+![Version](https://img.shields.io/badge/version-v0.2.0-0EA5E9)
 ![Python](https://img.shields.io/badge/python-3.11%2B-3776AB)
 ![License](https://img.shields.io/badge/license-MIT-16A34A)
 ![SemVer](https://img.shields.io/badge/SemVer-2.0.0-0F172A)
@@ -85,6 +85,12 @@ All numbers are tracked exclusively in [`EXPERIMENTS.md`](EXPERIMENTS.md). No si
 | Stage 1.5 | 4D Offboard RTS + Multi-Sweep (21/21 seqs, `840` tracks) | Done (`59.83%` sparse rescue, `4.01×`, jitter `-90.9%`) |
 | Stage 2 | `PointPillars` 3D AL Rounds 1–3 vs Random | Pending |
 
+### Stage 1 `v0.2.0` Highlights
+- **Active Learning Gain (`0 CU`, local RTX 3050):** `r2_al` (20% pool, 911 frames) leads `golden_test` at **`0.6479` mAP@50**, outperforming Random R2 on `easy` (`+0.0176`), `small` (`+0.0200`), `far` (`+0.0061`), and scarce `cyclist` (`+0.0243`). Round 3 regressions were caught automatically by the Decision Engine (`ROLLBACK` on `r3_al`).
+- **Deployment & OOD Reality Check:** ONNX FP32 hits **`0.6432` mAP@50 @ `50.77 ms` CPU** (Dynamic INT8 shrinks `3.87×` to `9.33 MB` but runs `~2×` slower on CPU). On `nuScenes v1.0-mini`, `r2_al` jumps **`+0.0900`** on Day (`0.3517`) but collapses at Night (`0.0040`, `-98.9%`).
+- **4D Offboard & SEA Gap Audit:** Full `21/21` KITTI Tracking OxTS world-frame RTS + `±2` multi-sweep rescued **`59.83%`** sparse tracks (`4.01×` density, jitter `-90.9%`). Audited `visaitech/vehicle-mixed-traffic-detection` (`57.04%` two-wheeler vs KITTI `4.40%`).
+- **Control Tower Workbench (Views `01`–`09`):** Live Industrial Technical Light UI (`DESIGN.md`) covering Dataset/Split, Auto-QC, Mining Queue, Run Ledger, Stage 1 Playbook, Review Gate, AL Curve + ONNX + OOD Eval, Decision Agent, and 4D & Domain Gap.
+
 ---
 
 ## Zero-Leak & Reproducibility Policy
@@ -101,7 +107,7 @@ All numbers are tracked exclusively in [`EXPERIMENTS.md`](EXPERIMENTS.md). No si
 ```text
 autoloop-data-engine/
 ├── .github/workflows/ci.yml      # Ruff + Pytest + synthetic CLI smoke test
-├── configs/                      # Frozen YAML configs (dataset, active_learning, logging)
+├── configs/                      # Frozen YAML configs (dataset, active_learning, decision_policy, logging)
 ├── docs/
 │   ├── logs/                     # Daily dev log & red-team audit ledger (red_team_audit.md)
 │   ├── research/                 # Chinese AD SOTA & SEA motorbike strategy
@@ -112,7 +118,7 @@ autoloop-data-engine/
 ├── scripts/
 │   └── bump_version.py           # SemVer sync checker & automated bump tool
 ├── src/autoloop/
-│   ├── cli.py                    # Typer CLI (eda, export-yolo, mine, build-round, evaluate, benchmark-onnx, offboard-4d, download-nuscenes, eda-nuscenes, sea-catalog, ui)
+│   ├── cli.py                    # Typer CLI (eda, export-yolo, mine, predict-yolo, build-round, evaluate, benchmark-onnx, eval-nuscenes-ood, offboard-4d, download-nuscenes, eda-nuscenes, sea-catalog, decide, ui)
 │   ├── config.py                 # Pydantic validation + SHA-256 fingerprinting
 │   ├── logging_utils.py          # JsonlFormatter + RunContext + RunManifest
 │   ├── core/                     # schemas.py, geometry.py, splits.py
@@ -123,7 +129,7 @@ autoloop-data-engine/
 │   ├── offboard/                 # track4d.py (OxTS world-frame RTS + Track-Local Multi-Sweep)
 │   ├── qc/                       # rules.py (deterministic geometry & temporal QC rules)
 │   ├── review/                   # store.py (append-only JSONL review ledger + frame bundles)
-│   ├── ui/                       # server.py + dashboard.html (Control Tower views 01-08)
+│   ├── ui/                       # server.py + dashboard.html (Control Tower views 01-09)
 │   └── models/                   # base.py (swappable 2D, 3D, VLM adapter interfaces)
 ├── .agents/skills/autoloop-decider/  # Persistent workspace decision skill & charter
 ├── AGENTS.md                     # Repository-level governance rules
@@ -131,7 +137,7 @@ autoloop-data-engine/
 ├── training/colab/               # Cloud GPU smoke test, YOLO11s seed, VLM critic & ONNX export runners
 ├── CHANGELOG.md                  # Keep a Changelog 1.1.0 release history
 ├── CONTRIBUTING.md               # Branching, Conventional Commits, PR & release checklist
-├── DECISIONS.md                  # Architecture Decision Records (ADR-001 -> ADR-006)
+├── DECISIONS.md                  # Architecture Decision Records (ADR-001 -> ADR-010)
 ├── DESIGN.md                     # Industrial Technical Light UI spec & anti-slop ban list
 ├── EXPERIMENTS.md                # Single Source of Truth experiment log
 ├── LICENSE                       # MIT License
