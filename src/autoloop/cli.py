@@ -21,8 +21,10 @@ from autoloop.config import load_project_config
 from autoloop.core.geometry import parse_kitti_calib
 from autoloop.core.schemas import Box2D
 from autoloop.core.splits import build_split_manifest, save_split_manifest
+from autoloop.data.domain_adapt import build_night_rain_dataset
 from autoloop.data.download_kitti import download_kitti_tracking, verify_kitti_tracking_layout
 from autoloop.data.eda import resolve_sequence_image_size, run_kitti_eda
+from autoloop.data.kitti3d_export import export_kitti3d_dataset
 from autoloop.data.kitti_tracking import (
     create_synthetic_kitti_tracking,
     load_velodyne_bin,
@@ -40,6 +42,7 @@ from autoloop.decision.engine import (
 )
 from autoloop.decision.ledger import append_decision_record
 from autoloop.decision.models import DecisionRecord
+from autoloop.eval.eval_3d import evaluate_predictions_3d, load_predictions_3d_json
 from autoloop.eval.nuscenes_ood import evaluate_nuscenes_ood
 from autoloop.eval.onnx_bench import benchmark_onnx_model
 from autoloop.eval.slice_eval import (
@@ -50,6 +53,10 @@ from autoloop.eval.slice_eval import (
 from autoloop.eval.yolo_infer import run_yolo_inference_on_split
 from autoloop.logging_utils import RunContext, get_git_status
 from autoloop.mining.acquisition import select_active_learning_batch
+from autoloop.mining.critic_3d import (
+    build_stage2_mining_queue,
+    compute_3d_2d_cross_modal_critic,
+)
 from autoloop.mining.stage1_filter import (
     compute_frame_lidar_anomaly,
     compute_frame_uncertainty,
@@ -1497,6 +1504,219 @@ def eval_nuscenes_ood(
             )
         console.print(table)
         console.print(f"Domain shift: {report['domain_shift']} -> {output_path}")
+
+
+@app.command("prepare-night-rain")
+def prepare_night_rain(
+    source_dir: Annotated[
+        Path, typer.Option("--source-dir", help="Source YOLO dataset dir (e.g., yolo_r2_al).")
+    ] = Path("data/processed/yolo_r2_al"),
+    output_dir: Annotated[
+        Path, typer.Option("--output-dir", help="Destination YOLO dataset directory.")
+    ] = Path("data/processed/yolo_r2_al_night_rain"),
+    night_fraction: Annotated[float, typer.Option("--night-fraction")] = 0.35,
+    rain_fraction: Annotated[float, typer.Option("--rain-fraction")] = 0.25,
+    seed: Annotated[int, typer.Option("--seed")] = 42,
+    max_train_images: Annotated[int | None, typer.Option("--max-train-images")] = None,
+    config_dir: Annotated[Path, typer.Option("--config-dir")] = Path("configs"),
+) -> None:
+    """Build a Night/Rain domain-adapted YOLO training set (train_pool only; zero leakage)."""
+    cfg, sha_map = load_project_config(config_dir)
+    with RunContext(
+        command="prepare-night-rain",
+        config_sha256=sha_map,
+        log_dir=cfg.logging.log_dir,
+        manifest_dir=cfg.logging.manifest_dir,
+        level=cfg.logging.level,
+        console_rich=cfg.logging.console_rich,
+        jsonl_enabled=cfg.logging.jsonl_enabled,
+        inputs={
+            "source_dir": str(source_dir),
+            "night_fraction": night_fraction,
+            "rain_fraction": rain_fraction,
+            "seed": seed,
+            "max_train_images": max_train_images,
+        },
+    ) as run:
+        manifest = build_night_rain_dataset(
+            source_yolo_dir=source_dir,
+            output_dir=output_dir,
+            dataset_cfg=cfg.dataset,
+            night_fraction=night_fraction,
+            rain_fraction=rain_fraction,
+            seed=seed,
+            max_train_images=max_train_images,
+        )
+        run.record_output("domain_adapt_manifest", str(output_dir / "domain_adapt_manifest.json"))
+        run.record_metric("counts", manifest["counts"])
+        run.log_event("prepare_night_rain_completed", counts=manifest["counts"])
+        console.print(
+            f"[green]Night/Rain Dataset Ready[/green] -> {output_dir} | {manifest['counts']}"
+        )
+
+
+@app.command("export-kitti3d")
+def export_kitti3d(
+    pool_fraction: Annotated[float, typer.Option("--pool-fraction")] = 0.10,
+    output_dir: Annotated[Path, typer.Option("--output-dir")] = Path(
+        "data/processed/kitti3d_seed10"
+    ),
+    root_dir: Annotated[Path | None, typer.Option("--root-dir")] = None,
+    with_sensors: Annotated[
+        bool, typer.Option("--with-sensors", help="Also link/copy velodyne, calib, and image_2.")
+    ] = False,
+    seed: Annotated[int, typer.Option("--seed")] = 42,
+    config_dir: Annotated[Path, typer.Option("--config-dir")] = Path("configs"),
+) -> None:
+    """Export sequence-isolated KITTI Tracking frames into KITTI Object 3D layout."""
+    cfg, sha_map = load_project_config(config_dir)
+    ds_root = root_dir or Path(cfg.dataset.root_dir)
+    with RunContext(
+        command="export-kitti3d",
+        config_sha256=sha_map,
+        log_dir=cfg.logging.log_dir,
+        manifest_dir=cfg.logging.manifest_dir,
+        level=cfg.logging.level,
+        console_rich=cfg.logging.console_rich,
+        jsonl_enabled=cfg.logging.jsonl_enabled,
+        inputs={
+            "root_dir": str(ds_root),
+            "pool_fraction": pool_fraction,
+            "with_sensors": with_sensors,
+        },
+    ) as run:
+        manifest = export_kitti3d_dataset(
+            root_dir=ds_root,
+            output_dir=output_dir,
+            dataset_cfg=cfg.dataset,
+            pool_fraction=pool_fraction,
+            min_stride=cfg.active_learning.temporal_min_stride_frames,
+            seed=seed,
+            labels_only=not with_sensors,
+        )
+        run.record_output("export_manifest_3d", str(output_dir / "export_manifest_3d.json"))
+        run.record_metric("splits", manifest["splits"])
+        run.log_event("export_kitti3d_completed", splits=manifest["splits"])
+        console.print(f"[green]KITTI 3D Export OK[/green] -> {output_dir} | {manifest['splits']}")
+
+
+@app.command("evaluate-3d")
+def evaluate_3d(
+    predictions: Annotated[Path, typer.Option("--predictions", help="3D predictions JSON path.")],
+    split: Annotated[str, typer.Option("--split")] = "golden_test",
+    baseline_report: Annotated[Path | None, typer.Option("--baseline-report")] = None,
+    output_path: Annotated[Path, typer.Option("--output")] = Path("logs/runs/eval_3d_report.json"),
+    root_dir: Annotated[Path | None, typer.Option("--root-dir")] = None,
+    config_dir: Annotated[Path, typer.Option("--config-dir")] = Path("configs"),
+) -> None:
+    """Evaluate 3D detections with exact rotated BEV & 3D AP and fail-closed regression gate."""
+    cfg, sha_map = load_project_config(config_dir)
+    ds_root = root_dir or Path(cfg.dataset.root_dir)
+    with RunContext(
+        command="evaluate-3d",
+        config_sha256=sha_map,
+        log_dir=cfg.logging.log_dir,
+        manifest_dir=cfg.logging.manifest_dir,
+        level=cfg.logging.level,
+        console_rich=cfg.logging.console_rich,
+        jsonl_enabled=cfg.logging.jsonl_enabled,
+        inputs={"predictions": str(predictions), "split": split},
+    ) as run:
+        preds = load_predictions_3d_json(predictions)
+        base_data = (
+            json.loads(baseline_report.read_text(encoding="utf-8"))
+            if baseline_report is not None and baseline_report.is_file()
+            else None
+        )
+        report = evaluate_predictions_3d(
+            root_dir=ds_root,
+            predictions_by_key=preds,
+            split=split,  # type: ignore[arg-type]
+            dataset_cfg=cfg.dataset,
+            baseline_report=base_data,
+            max_easy_map_drop=cfg.active_learning.regression_gate.max_easy_map_drop,
+        )
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        output_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
+        run.record_output("eval_3d_report", str(output_path))
+        run.record_metric("overall_mAP_3d", report["overall"]["mAP_3d"])
+        run.record_metric("overall_mAP_bev", report["overall"]["mAP_bev"])
+        run.log_event("evaluate_3d_completed", mAP_3d=report["overall"]["mAP_3d"])
+        console.print(
+            f"[green]3D Eval OK[/green] ({split}) — "
+            f"mAP_3d={report['overall']['mAP_3d']:.4f} | "
+            f"mAP_bev={report['overall']['mAP_bev']:.4f} -> {output_path}"
+        )
+
+
+@app.command("mine-3d")
+def mine_3d(
+    preds_2d: Annotated[Path, typer.Option("--preds-2d", help="2D student predictions JSON.")],
+    preds_3d: Annotated[Path, typer.Option("--preds-3d", help="3D student predictions JSON.")],
+    target_k: Annotated[int, typer.Option("--target-k")] = 100,
+    output_path: Annotated[Path, typer.Option("--output")] = Path(
+        "logs/runs/mining_queue_3d.json"
+    ),
+    dataset_root: Annotated[Path | None, typer.Option("--dataset-root")] = None,
+    config_dir: Annotated[Path, typer.Option("--config-dir")] = Path("configs"),
+) -> None:
+    """Run Stage 2 3D<->2D Cross-Modal Critic strictly on train_pool frames."""
+    cfg, sha_map = load_project_config(config_dir)
+    ds_root = dataset_root or Path(cfg.dataset.root_dir)
+    allowed_pool = set(cfg.dataset.sequence_split.train_pool)
+    with RunContext(
+        command="mine-3d",
+        config_sha256=sha_map,
+        log_dir=cfg.logging.log_dir,
+        manifest_dir=cfg.logging.manifest_dir,
+        level=cfg.logging.level,
+        console_rich=cfg.logging.console_rich,
+        jsonl_enabled=cfg.logging.jsonl_enabled,
+        inputs={"preds_2d": str(preds_2d), "preds_3d": str(preds_3d), "target_k": target_k},
+    ) as run:
+        p2 = load_predictions_json(preds_2d)
+        p3 = load_predictions_3d_json(preds_3d)
+        keys = sorted(set(p2.keys()) | set(p3.keys()))
+        pool_keys = [k for k in keys if k[0] in allowed_pool]
+        if not pool_keys:
+            raise ValueError("No train_pool frames found in provided 2D/3D predictions.")
+
+        calib_cache: dict[str, object] = {}
+        size_cache: dict[str, tuple[int, int]] = {}
+        records: list[dict[str, object]] = []
+        for seq_id, fid in pool_keys:
+            calib_path = ds_root / "training" / "calib" / f"{seq_id}.txt"
+            if not calib_path.is_file():
+                continue
+            if seq_id not in calib_cache:
+                calib_cache[seq_id] = parse_kitti_calib(calib_path)
+                size_cache[seq_id] = resolve_sequence_image_size(
+                    ds_root, seq_id, cfg.dataset.image_size
+                )
+            velo_path = ds_root / "training" / "velodyne" / seq_id / f"{fid:06d}.bin"
+            pts_velo = load_velodyne_bin(velo_path) if velo_path.is_file() else None
+            records.append(
+                compute_3d_2d_cross_modal_critic(
+                    seq_id=seq_id,
+                    frame_id=fid,
+                    dets_2d=p2.get((seq_id, fid), []),
+                    dets_3d=p3.get((seq_id, fid), []),
+                    calib=calib_cache[seq_id],  # type: ignore[arg-type]
+                    image_size=size_cache[seq_id],
+                    pts_velo=pts_velo,
+                )
+            )
+
+        queue = build_stage2_mining_queue(records, cfg.dataset, cfg.active_learning, target_k)
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        output_path.write_text(json.dumps(queue, indent=2), encoding="utf-8")
+        run.record_output("mining_queue_3d", str(output_path))
+        run.record_metric("selected_count", queue["selected_count"])
+        run.log_event("mine_3d_completed", selected=queue["selected_count"])
+        console.print(
+            f"[green]3D Mining OK[/green] — selected {queue['selected_count']} / "
+            f"{queue['total_candidates']} train_pool frames -> {output_path}"
+        )
 
 
 @app.command("ui")

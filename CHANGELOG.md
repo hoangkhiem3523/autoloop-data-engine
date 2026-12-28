@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ## [Unreleased]
 
+### Added
+- **Stage 1.1 — QC Guideline, Upgraded VLM Critic & Domain Adaptation (`ADR-011`):**
+  - Added canonical `docs/qc_guideline.md` (3 canonical classes, 5 ignored classes, 8 edge cases, standardized tags).
+  - Upgraded `src/autoloop/mining/vlm_critic.py` (`include_qc_guideline=True`, `DontCare` IoA suppression `vlm_ignored_in_dontcare`, stdlib `call_openai_compat_vlm()`).
+  - Upgraded `training/colab/02_run_vlm_critic.py` (`--backend qwen|openai-compat`, `--label-root` ignore parsing) and `01_train_yolo11_seed.py` (`--patience`, `--cos-lr`, `--lr0`).
+  - Added pure `numpy`/`PIL` `src/autoloop/data/domain_adapt.py` (`prepare-night-rain` CLI with strict `train_pool` allowlist + SEA `visaitech` 3-class remapper).
+  - Upgraded View `06 Review Gate` with dashed `DontCare`/ignored overlay (`[I]`), 1-click note tag chips, and `#09090B` **BEV 3D Geometry Canvas**.
+- **Stage 2 — Rotated 3D/BEV Eval, 3D↔2D Critic & PointPillars Adapters (`ADR-012`):**
+  - Added pure-NumPy Sutherland-Hodgman `src/autoloop/eval/eval_3d.py` (`evaluate-3d` CLI) with exact rotated BEV/3D IoU and fail-closed regression gate.
+  - Added `src/autoloop/mining/critic_3d.py` (`mine-3d` CLI) for 3D↔2D cross-modal disagreement, physical dimension priors, empty 3D box check, and leakage-free queue building.
+  - Added sequence-isolated `src/autoloop/data/kitti3d_export.py` (`export-kitti3d` CLI), lazy-imported `src/autoloop/models/pointpillars.py` (`OpenPCDet` / `MMDet3D`), and Colab L4 scripts `04_smoke_test_pointpillars.py` / `05_train_pointpillars.py`.
+  - Added `tests/test_stage11_domain_and_vlm.py` and `tests/test_stage2_3d_eval_and_critic.py`.
+
 <!-- Add upcoming changes under Added / Changed / Deprecated / Removed / Fixed / Security -->
 
 ## [0.2.0] - 2026-12-27

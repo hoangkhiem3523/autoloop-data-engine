@@ -83,6 +83,12 @@
 
 ---
 
+## Stage 1.1 & Stage 2 Foundation · 2026-12-28 (`ADR-011`, `ADR-012`)
+- **Stage 1.1 (`ADR-011`):** Created `docs/qc_guideline.md`; upgraded `vlm_critic.py` (guideline prompt, `DontCare` IoA filter, `call_openai_compat_vlm`); upgraded Colab scripts `01` (early stopping/cosine LR) & `02` (`--backend`, `--label-root`); added pure `numpy`/`PIL` `domain_adapt.py` (`prepare-night-rain` + SEA `visaitech` remapper); upgraded View `06 Review Gate` with `[I]` dashed ignored overlay, quick note tags, and BEV 3D canvas.
+- **Stage 2 (`ADR-012`):** Added pure-NumPy rotated BEV/3D evaluator `eval_3d.py`, 3D↔2D Cross-Modal Critic `critic_3d.py`, sequence-isolated `kitti3d_export.py`, swappable lazy `PointPillars` adapters (`OpenPCDet` / `MMDet3D`), Colab L4 scripts `04` & `05`, and CLI commands (`prepare-night-rain`, `export-kitti3d`, `evaluate-3d`, `mine-3d`).
+
+---
+
 ## Session Log Template
 
 ### YYYY-MM-DD · Week X Day Y

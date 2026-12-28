@@ -96,3 +96,21 @@ Every structural, mathematical, and operational choice in **AutoLoop Data Engine
 - **Decision:** Keep `sequence_split` frozen (`ADR-001`). Add automated class-share skew warnings in `eda.py` (`|p_split - p_train| > 0.15` or ratio `> 2.0×`). Focus strict rare-class triage escalation on `cyclist` (and non-trivial `pedestrian` with uncertainty/disagreement, avoiding flooding easy sidewalk pedestrians), clamp `effective_score <= 1.0`, and evaluate checkpoints using `mAP50` macro-average + per-class floors.
 - **Alternatives Rejected:** Moving `seq 0019` out of `val` (violates `ADR-001`); blanket escalation of every pedestrian frame (blows past human review budget).
 - **Fail-Closed Guardrails & Rollback Trigger:** Automated test confirms `sequence_split` unchanged and `val`/`golden_test` never enter triage or acquisition.
+
+---
+
+## ADR-011: Guideline-Backed VLM Critic (`DontCare` IoA Filter) & Night/Rain + SEA Domain Adaptation
+- **Status:** Accepted
+- **Risk Level:** low
+- **Evidence:** Stage 1 `nuScenes v1.0-mini` OOD collapsed from Day `0.3517` to Night `0.0040` (`-98.9%`), KITTI `two_wheeler` share is `4.40%` vs `visaitech` `57.04%`, and unmasked VLM critics over-flag tiny distant cars in `DontCare` regions.
+- **Decision:** Publish `docs/qc_guideline.md` as the shared human/VLM rubric; embed concise taxonomy rules into `build_vlm_critic_prompt()`; suppress unmatched VLM predictions overlapping `DontCare`/`ignore_classes` (`IoA >= 0.50`) from `vlm_only_misses`; add stdlib OpenAI-compatible VLM API support in `02_run_vlm_critic.py`; add early-stopping/cosine-LR flags (`--patience`, `--cos-lr`, `--lr0`) to `01_train_yolo11_seed.py`; and add pure `numpy`/`PIL` Night/Rain photometric augmentation strictly on `train_pool` plus `visaitech -> KITTI` 3-class mapping (`src/autoloop/data/domain_adapt.py`).
+- **Fail-Closed Guardrails & Rollback Trigger:** Strict `train_pool` allowlist blocks any `val`/`golden_test` filename from augmentation. Per `ADR-009`, VLM disagreement never triggers `auto_reject`.
+
+---
+
+## ADR-012: Stage 2 Exact Rotated BEV/3D IoU, Cross-Modal 3D↔2D Critic & Swappable PointPillars Adapters
+- **Status:** Accepted
+- **Risk Level:** medium
+- **Evidence:** Local Windows RTX 3050 (4 GB VRAM) cannot compile `spconv`/`OpenPCDet` cleanly; Stage 2 evaluation and mining must run deterministically at `0 CU` locally while keeping Colab L4 training swappable.
+- **Decision:** Implement pure-NumPy Sutherland-Hodgman rotated BEV IoU and KITTI bottom-center (`+Y` down) 3D IoU in `src/autoloop/eval/eval_3d.py` with fail-closed regression gating; build `src/autoloop/mining/critic_3d.py` checking 3D↔2D projection IoU, ghost/missed 3D, class conflicts, empty 3D boxes, and physical dimension priors; add sequence-isolated KITTI Object 3D exporter (`src/autoloop/data/kitti3d_export.py`); and ship lazy-imported `OpenPCDet` (primary) / `MMDet3D` (Plan B) adapters with Colab L4 scripts `04_smoke_test_pointpillars.py` and `05_train_pointpillars.py`.
+- **Fail-Closed Guardrails & Rollback Trigger:** CCW polygon winding normalization tested on identical/rotated boxes (`IoU == 1.0`); `build_stage2_mining_queue()` raises on any `val`/`golden_test` sequence.
