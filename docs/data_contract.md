@@ -33,7 +33,26 @@ uv_hom     = P2 @ X_cam_rect_hom
 | `QC_PROJ_3D_2D_MISMATCH` | `error` | IoU between projected 3D cuboid and annotated 2D box `< min_proj_2d_iou` |
 | `QC_TEMPORAL_TELEPORT` | `error` | Consecutive-frame (`dt == 1`) 3D center jump `> max_frame_jump_m` |
 | `QC_TEMPORAL_SIZE_JITTER` | `warning` | Consecutive-frame (`dt == 1`) max relative `h/w/l` change `> max_size_jump_ratio` |
+| `QC_DUPLICATE_TRACK_ID` | `error` | Duplicate non-negative `track_id` appearing multiple times in the same frame |
 
 ## 4. Audit & Provenance Artifacts
 - **JSONL log:** `logs/runs/<run_id>.jsonl` — keys: `timestamp_utc`, `level`, `run_id`, `logger`, `message`, `extra`.
 - **RunManifest:** `logs/manifests/<run_id>.json` — keys: `run_id`, `command`, `status`, `started_at_utc`, `finished_at_utc`, `duration_sec`, `git_sha`, `git_dirty`, `config_sha256`, `python_version`, `platform`, `log_file`, `inputs`, `outputs`, `metrics`, `error`.
+
+## 5. Stage 2 3D Predictions Contract (`predictions_3d.json`)
+JSON array consumed by `autoloop evaluate-3d` and `autoloop mine-3d` (produced via `serialize_predictions_3d()` in `src/autoloop/models/pointpillars.py` or Colab notebook `02_colab_stage2_pointpillars_3d.ipynb`):
+```json
+[
+  {
+    "seq_id": "0013",
+    "frame_id": 0,
+    "detections": [
+      {
+        "canonical_class": "car",
+        "score": 0.91,
+        "box3d": { "h": 1.52, "w": 1.78, "l": 4.21, "x": 1.4, "y": 1.68, "z": 18.2, "rotation_y": -0.05 }
+      }
+    ]
+  }
+]
+```

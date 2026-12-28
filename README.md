@@ -55,12 +55,14 @@ Every `autoloop` command automatically emits:
 
 ---
 
-### Cloud Heavy Compute (Colab A100 / L4)
+### Cloud Compute (Colab L4 — 24 GB)
 
 | Notebook | Purpose | Recommended GPU | Open in Colab |
 | :--- | :--- | :---: | :---: |
-| [`01_colab_stage1_1_heavy_vlm_and_night_rain.ipynb`](notebooks/01_colab_stage1_1_heavy_vlm_and_night_rain.ipynb) | Heavy `Qwen2.5-VL-7B` Critic (`DontCare`-masked) + `YOLO11l @ 1280px` Night/Rain + `nuScenes` OOD + ONNX GPU | A100 40GB *(L4 4-bit)* | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/hoangkhiem3523/autoloop-data-engine/blob/main/notebooks/01_colab_stage1_1_heavy_vlm_and_night_rain.ipynb) |
-| [`02_colab_stage2_pointpillars_3d.ipynb`](notebooks/02_colab_stage2_pointpillars_3d.ipynb) | Stage 2 3D LiDAR `PointPillars` / `SECOND` (`OpenPCDet` / `MMDet3D` Plan B) + `evaluate-3d` + `mine-3d` | A100 40GB / L4 24GB | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/hoangkhiem3523/autoloop-data-engine/blob/main/notebooks/02_colab_stage2_pointpillars_3d.ipynb) |
+| [`01_colab_stage1_1_heavy_vlm_and_night_rain.ipynb`](notebooks/01_colab_stage1_1_heavy_vlm_and_night_rain.ipynb) | `Qwen2.5-VL-7B` 4-bit Critic (`DontCare`-masked) + `YOLO11l @ 1280px` (`batch=4`) Night/Rain + `nuScenes` OOD + ONNX GPU | L4 24GB *(cost-efficient, no A100)* | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/hoangkhiem3523/autoloop-data-engine/blob/main/notebooks/01_colab_stage1_1_heavy_vlm_and_night_rain.ipynb) |
+| [`02_colab_stage2_pointpillars_3d.ipynb`](notebooks/02_colab_stage2_pointpillars_3d.ipynb) | Stage 2 3D LiDAR `PointPillars` (`OpenPCDet` / `MMDet3D` Plan B) + `evaluate-3d` + `mine-3d` | L4 24GB *(cost-efficient, no A100)* | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/hoangkhiem3523/autoloop-data-engine/blob/main/notebooks/02_colab_stage2_pointpillars_3d.ipynb) |
+
+> **Private Repo Note:** If running on Colab against a private GitHub repo, add `GH_TOKEN` in Colab Secrets (sidebar key icon); Cell 2 uses it strictly in memory for `git clone` without printing it.
 
 ---
 
@@ -94,6 +96,15 @@ All numbers are tracked exclusively in [`EXPERIMENTS.md`](EXPERIMENTS.md). No si
 | Stage 1.5 | 4D Offboard RTS + Multi-Sweep (21/21 seqs, `840` tracks) | Done (`59.83%` sparse rescue, `4.01×`, jitter `-90.9%`) |
 | Stage 2 | `PointPillars` 3D AL Rounds 1–3 vs Random | Pending |
 
+### Current Project Snapshot (Single Source for New Sessions)
+
+| Area | State | Key Reference |
+| :--- | :---: | :--- |
+| **Stage 1 (`v0.2.0`)** | Done (`0 CU` local RTX 3050) | `EXPERIMENTS.md` (`r2_al` `0.6479`, ONNX FP32 `50.77 ms`, `nuScenes` Night `0.0040`, 21-seq 4D `59.83%`) |
+| **Stage 1.1 (`ADR-011`)** | Code / Tests / Notebook Ready *(Colab L4 Pending)* | `docs/qc_guideline.md`, `domain_adapt.py`, `vlm_critic.py`, `01_colab_stage1_1_*.ipynb` |
+| **Stage 2 (`ADR-012`)** | Code / Tests / Notebook Ready *(Colab L4 Pending)* | `eval_3d.py`, `critic_3d.py`, `kitti3d_export.py`, `pointpillars.py`, `02_colab_stage2_*.ipynb` |
+| **Decisions & Tests** | `ADR-001`–`ADR-012` · `91` pytest passing | `DECISIONS.md`, `docs/logs/dev_log.md`, `.github/workflows/ci.yml` |
+
 ### Stage 1 `v0.2.0` Highlights
 - **Active Learning Gain (`0 CU`, local RTX 3050):** `r2_al` (20% pool, 911 frames) leads `golden_test` at **`0.6479` mAP@50**, outperforming Random R2 on `easy` (`+0.0176`), `small` (`+0.0200`), `far` (`+0.0061`), and scarce `cyclist` (`+0.0243`). Round 3 regressions were caught automatically by the Decision Engine (`ROLLBACK` on `r3_al`).
 - **Deployment & OOD Reality Check:** ONNX FP32 hits **`0.6432` mAP@50 @ `50.77 ms` CPU** (Dynamic INT8 shrinks `3.87×` to `9.33 MB` but runs `~2×` slower on CPU). On `nuScenes v1.0-mini`, `r2_al` jumps **`+0.0900`** on Day (`0.3517`) but collapses at Night (`0.0040`, `-98.9%`).
@@ -120,33 +131,34 @@ autoloop-data-engine/
 ├── docs/
 │   ├── logs/                     # Daily dev log & red-team audit ledger (red_team_audit.md)
 │   ├── research/                 # Chinese AD SOTA & SEA motorbike strategy
-│   ├── data_contract.md          # Canonical schemas & split contract
-│   └── master_plan.md            # 8-week roadmap & exit criteria
+│   ├── data_contract.md          # Canonical schemas, Auto-QC catalog & Stage 2 JSON contract
+│   ├── master_plan.md            # 8-week roadmap & exit criteria
+│   └── qc_guideline.md           # Canonical human + VLM QC guideline (v1.0)
 ├── logs/                         # Runtime JSONL logs & RunManifest JSONs (gitignored)
-├── notebooks/                    # Turnkey Colab A100/L4 notebooks (Stage 1.1 Heavy VLM/NR, Stage 2 3D)
+├── notebooks/                    # Turnkey Colab L4 (24 GB) notebooks (Stage 1.1 VLM/Night-Rain, Stage 2 PointPillars 3D)
 ├── scripts/
 │   └── bump_version.py           # SemVer sync checker & automated bump tool
 ├── src/autoloop/
-│   ├── cli.py                    # Typer CLI (eda, export-yolo, mine, predict-yolo, build-round, evaluate, benchmark-onnx, eval-nuscenes-ood, offboard-4d, download-nuscenes, eda-nuscenes, sea-catalog, decide, ui)
+│   ├── cli.py                    # Typer CLI (eda, export-yolo, mine, predict-yolo, build-round, evaluate, benchmark-onnx, eval-nuscenes-ood, offboard-4d, download-nuscenes, eda-nuscenes, sea-catalog, decide, prepare-night-rain, export-kitti3d, evaluate-3d, mine-3d, ui)
 │   ├── config.py                 # Pydantic validation + SHA-256 fingerprinting
 │   ├── logging_utils.py          # JsonlFormatter + RunContext + RunManifest
 │   ├── core/                     # schemas.py, geometry.py, splits.py
-│   ├── data/                     # kitti_tracking.py, download_kitti.py, eda.py, yolo_export.py, round_builder.py, nuscenes_adapter.py, sea_motorbike.py
+│   ├── data/                     # kitti_tracking.py, download_kitti.py, eda.py, yolo_export.py, round_builder.py, domain_adapt.py, kitti3d_export.py, nuscenes_adapter.py, sea_motorbike.py
 │   ├── decision/                 # Autonomous Decision Engine (triage, next-action, release gate, audit ledger)
-│   ├── eval/                     # slice_eval.py (AP50 + ignore masking + regression gate), onnx_bench.py
-│   ├── mining/                   # stage1_filter.py, vlm_critic.py, acquisition.py
+│   ├── eval/                     # slice_eval.py, eval_3d.py (rotated BEV/3D IoU), nuscenes_ood.py, yolo_infer.py, onnx_bench.py
+│   ├── mining/                   # stage1_filter.py, vlm_critic.py (DontCare-masked), critic_3d.py, acquisition.py
 │   ├── offboard/                 # track4d.py (OxTS world-frame RTS + Track-Local Multi-Sweep)
 │   ├── qc/                       # rules.py (deterministic geometry & temporal QC rules)
-│   ├── review/                   # store.py (append-only JSONL review ledger + frame bundles)
-│   ├── ui/                       # server.py + dashboard.html (Control Tower views 01-09)
-│   └── models/                   # base.py (swappable 2D, 3D, VLM adapter interfaces)
+│   ├── review/                   # store.py (append-only JSONL review ledger + 2D/3D/BEV/DontCare bundles)
+│   ├── ui/                       # server.py + dashboard.html (Control Tower views 01-09 + BEV 3D canvas)
+│   └── models/                   # base.py, pointpillars.py (lazy OpenPCDet / MMDet3D adapters)
 ├── .agents/skills/autoloop-decider/  # Persistent workspace decision skill & charter
 ├── AGENTS.md                     # Repository-level governance rules
-├── tests/                        # Pytest suite (geometry, splits, QC, mining, review, eval, 4D, nuScenes/SEA, decision agent, red-team)
-├── training/colab/               # Cloud GPU smoke test, YOLO11s seed, VLM critic & ONNX export runners
+├── tests/                        # Pytest suite (91 tests across geometry, splits, QC, mining, review, eval, 3D, 4D, nuScenes/SEA, decision agent, red-team)
+├── training/colab/               # Scripts 00-05 (env smoke, YOLO11, VLM critic, ONNX, PointPillars smoke & train)
 ├── CHANGELOG.md                  # Keep a Changelog 1.1.0 release history
 ├── CONTRIBUTING.md               # Branching, Conventional Commits, PR & release checklist
-├── DECISIONS.md                  # Architecture Decision Records (ADR-001 -> ADR-010)
+├── DECISIONS.md                  # Architecture Decision Records (ADR-001 -> ADR-012)
 ├── DESIGN.md                     # Industrial Technical Light UI spec & anti-slop ban list
 ├── EXPERIMENTS.md                # Single Source of Truth experiment log
 ├── LICENSE                       # MIT License

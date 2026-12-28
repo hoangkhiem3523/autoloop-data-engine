@@ -3,23 +3,28 @@
 ## Hardware & Budget Allocation
 - **Local Machine (0 CU):** RTX 3050 Laptop (4 GB VRAM), 16 GB RAM, `D:` 860 GB free, Python 3.11 + `uv`, Node 22.
   - Handles: data parsing, coordinate math, Auto-QC, uncertainty/depth filtering, Review Web Tool, FastAPI, ONNX local benchmarking, unit tests.
-- **Colab Pro (200 CU / month):**
-  - Stage 1 (~13 CU): 6× `YOLO11s` runs on T4 + gated `Qwen2.5-VL` critic on L4.
-  - Stage 2 (~25 CU): 6× `PointPillars` runs on L4.
-  - Buffer (>150 CU): ablations, VLM LoRA experiments, retries.
+- **Colab Pro (200 CU / month — L4-first cost efficiency):**
+  - Default GPU: **`L4 (24 GB)`** (skip expensive A100 unless needed; let jobs run longer at lower CU burn).
+  - Stage 1 (`0 CU` spent locally on RTX 3050 — **DONE, `v0.2.0`**).
+  - Stage 1.1 (L4): `Qwen2.5-VL-7B` 4-bit critic + `YOLO11l @ 1280` (`batch=4`) Night/Rain + ONNX GPU (`notebooks/01_colab_stage1_1_heavy_vlm_and_night_rain.ipynb`).
+  - Stage 2 (L4): `PointPillars` 3D runs (`notebooks/02_colab_stage2_pointpillars_3d.ipynb`).
+  - Buffer (>120 CU): ablations, SEA `visaitech` fine-tuning, retries.
 
 ---
 
-## Stage 1 (Weeks 1–4): Multimodal 2D + LiDAR-Depth + VLM Closed-Loop MVP
+## Stage 1 (Weeks 1–4): Multimodal 2D + LiDAR-Depth + VLM Closed-Loop MVP — **DONE (`v0.2.0`)**
 
 | Week | Deliverables | Exit Criteria |
 | :---: | :--- | :--- |
-| **1** | Milestone 0 scaffold, configs, JSONL/manifest logging, verified KITTI geometry, frozen sequence split, KITTI Tracking download, Seed `YOLO11s` (10% pool). | `ruff` + `pytest` green; split manifest locked; Seed baseline logged in `EXPERIMENTS.md`. |
-| **2** | Stage 1 local filter (entropy + LiDAR depth anomaly + Auto-QC) → gated `Qwen2.5-VL` critic on top 30% frames → temporal diversity selector (`stride >= 5`). | Acquisition scores computed; VLM runs on ≤30% frames; sample failure report inspected. |
-| **3** | Review-by-Exception web tool (FastAPI + React/TS, LiDAR overlay, VLM hints, keyboard shortcuts) + 3 AL rounds vs 3 Random rounds (with replay). | AL curve beats or matches Random at lower label budget; all runs have `RunManifest`. |
-| **4** | ONNX FP32/FP16/INT8 export & local RTX 3050 / CPU benchmark, Slice Regression Gate, `nuScenes` Night/Rain OOD test, README & live demo. | Automated gate checks `Easy` drop ≤ 0.5%; Stage 1 portfolio release tagged. |
+| **1** | Milestone 0 scaffold, configs, JSONL/manifest logging, verified KITTI geometry, frozen sequence split, KITTI Tracking download, Seed `YOLO11s` (10% pool). | **Done** — `EXPERIMENTS.md` (`seed10` `0.6303`). |
+| **2** | Stage 1 local filter (entropy + LiDAR depth anomaly + Auto-QC) → gated `Qwen2.5-VL` critic on top 30% frames → temporal diversity selector (`stride >= 5`). | **Done** (code + Stage 1 gate); real `Qwen2.5-VL-7B` queued in Stage 1.1 L4 notebook. |
+| **3** | Review-by-Exception Control Tower (`Views 01–09`, `DontCare [I]`, BEV 3D canvas) + AL vs Random rounds (with replay). | **Done** (`r2_al` champ `0.6479`; R3 gate caught regression). |
+| **4** | ONNX FP32/INT8 benchmark, Slice Regression Gate, `nuScenes` Night/Rain OOD test, `v0.2.0` release & docs. | **Done** (`v0.2.0` tagged & pushed). |
 
-## Stage 2 (Weeks 5–8): 3D LiDAR–Camera Closed-Loop & Multi-Frame Engine
+## Stage 1.1 (`ADR-011`) — **Code, Tests & Colab L4 Notebook Ready**
+- `docs/qc_guideline.md`, `DontCare`-masked `vlm_critic.py`, `domain_adapt.py` (Night/Rain + SEA `visaitech`), View `06` `DontCare`/`BEV` upgrades, and `notebooks/01_colab_stage1_1_heavy_vlm_and_night_rain.ipynb` (L4 run pending).
+
+## Stage 2 (Weeks 5–8): 3D LiDAR–Camera Closed-Loop & Multi-Frame Engine — **Foundation Ready**
 
 | Week | Deliverables | Exit Criteria |
 | :---: | :--- | :--- |
