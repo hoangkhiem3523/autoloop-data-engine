@@ -208,7 +208,10 @@ def build_night_rain_dataset(
         if lbl_path.is_file():
             shutil.copy2(lbl_path, dst_train_lbl / f"{img_path.stem}_rain.txt")
 
-    # Copy val and test strictly untouched (never augmented)
+    # Copy val and test/golden_test strictly untouched (never augmented)
+    test_split_name = (
+        "golden_test" if (source_yolo_dir / "images" / "golden_test").is_dir() else "test"
+    )
     val_count = _copy_split_dir(
         source_yolo_dir / "images" / "val",
         source_yolo_dir / "labels" / "val",
@@ -216,17 +219,17 @@ def build_night_rain_dataset(
         output_dir / "labels" / "val",
     )
     test_count = _copy_split_dir(
-        source_yolo_dir / "images" / "test",
-        source_yolo_dir / "labels" / "test",
-        output_dir / "images" / "test",
-        output_dir / "labels" / "test",
+        source_yolo_dir / "images" / test_split_name,
+        source_yolo_dir / "labels" / test_split_name,
+        output_dir / "images" / test_split_name,
+        output_dir / "labels" / test_split_name,
     )
 
     data_yaml = {
         "path": str(output_dir.resolve()),
         "train": "images/train",
         "val": "images/val",
-        "test": "images/test",
+        "test": f"images/{test_split_name}",
         "nc": len(dataset_cfg.canonical_classes),
         "names": {i: name for i, name in enumerate(dataset_cfg.canonical_classes)},
     }
@@ -246,6 +249,7 @@ def build_night_rain_dataset(
         "seed": seed,
         "night_fraction": night_fraction,
         "rain_fraction": rain_fraction,
+        "test_split_name": test_split_name,
         "counts": {
             "train_base": len(train_imgs),
             "train_night": len(night_idxs),

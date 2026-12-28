@@ -55,6 +55,15 @@ Every `autoloop` command automatically emits:
 
 ---
 
+### Cloud Heavy Compute (Colab A100 / L4)
+
+| Notebook | Purpose | Recommended GPU | Open in Colab |
+| :--- | :--- | :---: | :---: |
+| [`01_colab_stage1_1_heavy_vlm_and_night_rain.ipynb`](notebooks/01_colab_stage1_1_heavy_vlm_and_night_rain.ipynb) | Heavy `Qwen2.5-VL-7B` Critic (`DontCare`-masked) + `YOLO11l @ 1280px` Night/Rain + `nuScenes` OOD + ONNX GPU | A100 40GB *(L4 4-bit)* | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/hoangkhiem3523/autoloop-data-engine/blob/main/notebooks/01_colab_stage1_1_heavy_vlm_and_night_rain.ipynb) |
+| [`02_colab_stage2_pointpillars_3d.ipynb`](notebooks/02_colab_stage2_pointpillars_3d.ipynb) | Stage 2 3D LiDAR `PointPillars` / `SECOND` (`OpenPCDet` / `MMDet3D` Plan B) + `evaluate-3d` + `mine-3d` | A100 40GB / L4 24GB | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/hoangkhiem3523/autoloop-data-engine/blob/main/notebooks/02_colab_stage2_pointpillars_3d.ipynb) |
+
+---
+
 ## Two-Stage Roadmap (8 Weeks · 2–3h/Evening)
 
 - **Stage 1 (Weeks 1–4) — Multimodal 2D + LiDAR-Depth + VLM Closed-Loop MVP**
@@ -114,7 +123,7 @@ autoloop-data-engine/
 │   ├── data_contract.md          # Canonical schemas & split contract
 │   └── master_plan.md            # 8-week roadmap & exit criteria
 ├── logs/                         # Runtime JSONL logs & RunManifest JSONs (gitignored)
-├── notebooks/                    # Exploratory & ablation notebooks
+├── notebooks/                    # Turnkey Colab A100/L4 notebooks (Stage 1.1 Heavy VLM/NR, Stage 2 3D)
 ├── scripts/
 │   └── bump_version.py           # SemVer sync checker & automated bump tool
 ├── src/autoloop/

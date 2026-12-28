@@ -145,3 +145,46 @@ def test_review_bundle_includes_ignored_boxes_and_bev_data(tmp_path: Path) -> No
     assert len(bundle["boxes3d"]) == len(bundle["boxes"])
     assert len(bundle["bev_lidar_xz"]) > 0
     assert any(ib["raw_type"] == "DontCare" for ib in bundle["ignored_boxes"])
+
+
+def test_build_night_rain_dataset_supports_golden_test_layout(tmp_path: Path) -> None:
+    cfg, _ = load_project_config(Path("configs"))
+    src = tmp_path / "src_gt"
+    for split, nm in [
+        ("train", "0000_000000.png"),
+        ("val", "0006_000000.png"),
+        ("golden_test", "0013_000000.png"),
+    ]:
+        (src / "images" / split).mkdir(parents=True)
+        (src / "labels" / split).mkdir(parents=True)
+        Image.fromarray(np.full((48, 96, 3), 130, dtype=np.uint8)).save(
+            src / "images" / split / nm
+        )
+        (src / "labels" / split / f"{Path(nm).stem}.txt").write_text(
+            "0 0.500000 0.500000 0.200000 0.200000\n", encoding="utf-8"
+        )
+    out = tmp_path / "out_gt"
+    manifest = build_night_rain_dataset(
+        src, out, cfg.dataset, night_fraction=1.0, rain_fraction=0.0, seed=42
+    )
+    assert manifest["test_split_name"] == "golden_test"
+    assert manifest["counts"]["test_untouched"] == 1
+    assert "test: images/golden_test" in (out / "data.yaml").read_text(encoding="utf-8")
+    assert (out / "images" / "golden_test" / "0013_000000.png").is_file()
+
+
+def test_colab_notebooks_are_valid_nbformat4() -> None:
+    for nb_path in [
+        Path("notebooks/01_colab_stage1_1_heavy_vlm_and_night_rain.ipynb"),
+        Path("notebooks/02_colab_stage2_pointpillars_3d.ipynb"),
+    ]:
+        assert nb_path.is_file(), f"Missing notebook: {nb_path}"
+        raw = nb_path.read_text(encoding="utf-8")
+        assert "sk-" not in raw and "AIza" not in raw
+        nb = json.loads(raw)
+        assert nb["nbformat"] == 4
+        assert len(nb["cells"]) >= 5
+        for cell in nb["cells"]:
+            assert cell["cell_type"] in ("markdown", "code")
+            assert cell["source"] and "".join(cell["source"]).strip()
+
