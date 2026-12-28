@@ -48,8 +48,9 @@ def main() -> None:
 
     from ultralytics import YOLO  # imported lazily so local CPU repo stays lightweight
 
+    project_dir = Path(args.project).resolve()
     model = YOLO(args.model)
-    model.train(
+    train_res = model.train(
         data=str(args.data_yaml),
         epochs=args.epochs,
         imgsz=args.imgsz,
@@ -58,12 +59,13 @@ def main() -> None:
         patience=args.patience,
         cos_lr=args.cos_lr,
         lr0=args.lr0,
-        project=args.project,
+        project=str(project_dir),
         name=args.name,
         deterministic=True,
     )
 
-    best_pt = Path(args.project) / args.name / "weights" / "best.pt"
+    save_dir = Path(getattr(train_res, "save_dir", project_dir / args.name))
+    best_pt = save_dir / "weights" / "best.pt"
     eval_model = YOLO(str(best_pt)) if best_pt.is_file() else model
 
     val_res = eval_model.val(data=str(args.data_yaml), split="val", imgsz=args.imgsz)
@@ -72,6 +74,7 @@ def main() -> None:
     names = getattr(eval_model, "names", {})
     payload = {
         "model": args.model,
+        "save_dir": str(save_dir),
         "best_weights": str(best_pt),
         "epochs": args.epochs,
         "imgsz": args.imgsz,

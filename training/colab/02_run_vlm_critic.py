@@ -17,6 +17,7 @@ import argparse
 import json
 import os
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -183,6 +184,8 @@ def run_vlm_critic_job(
     )
 
     processed = 0
+    total_pending = len(pending)
+    t_start = time.perf_counter()
     with output_jsonl.open("a", encoding="utf-8") as fh:
         for rec in pending:
             seq_id = str(rec["seq_id"])
@@ -227,6 +230,16 @@ def run_vlm_critic_job(
             fh.write(json.dumps(out_row, ensure_ascii=False) + "\n")
             fh.flush()
             processed += 1
+            if processed == 1 or processed % 25 == 0 or processed == total_pending:
+                elapsed = time.perf_counter() - t_start
+                rate = elapsed / processed
+                eta_min = (total_pending - processed) * rate / 60.0
+                print(
+                    f"[VLM {processed}/{total_pending}] {rate:.2f}s/fr | "
+                    f"elapsed={elapsed:.0f}s | ETA={eta_min:.1f}m | "
+                    f"last={seq_id}/{frame_id:06d} disagree={fb.disagreement_score:.3f}",
+                    flush=True,
+                )
 
     return {"gated_total": len(gated), "skipped_existing": len(done), "processed": processed}
 

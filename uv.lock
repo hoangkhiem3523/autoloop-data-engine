@@ -85,7 +85,7 @@ train = [
 [package.metadata]
 requires-dist = [
     { name = "fastapi", marker = "extra == 'api'", specifier = ">=0.115" },
-    { name = "numpy", specifier = ">=1.26,<2.1" },
+    { name = "numpy", specifier = ">=1.26,<3.0" },
     { name = "onnx", marker = "extra == 'train'", specifier = ">=1.16" },
     { name = "onnxruntime", marker = "extra == 'train'", specifier = ">=1.19" },
     { name = "pillow", specifier = ">=10.3" },
