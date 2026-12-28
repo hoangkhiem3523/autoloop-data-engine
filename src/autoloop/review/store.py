@@ -12,7 +12,11 @@ from PIL import Image
 from pydantic import BaseModel, Field, model_validator
 
 from autoloop.config import DatasetConfig
-from autoloop.core.geometry import parse_kitti_calib, velo_to_image
+from autoloop.core.geometry import (
+    cam_rect_to_image,
+    parse_kitti_calib,
+    velo_to_cam_rect,
+)
 from autoloop.data.kitti_tracking import (
     load_velodyne_bin,
     parse_kitti_tracking_labels,
@@ -122,14 +126,43 @@ def summarize_review_ledger(reviews_dir: Path, round_id: str = "round_current") 
     }
 
 
+def _parse_ignored_boxes_for_frame(
+    label_path: Path, frame_id: int, ignore_classes: set[str]
+) -> list[dict[str, Any]]:
+    """Extract raw ignored 2D boxes (DontCare, Truck, Tram, Misc, Person) for one frame."""
+    if not label_path.is_file() or not ignore_classes:
+        return []
+    out: list[dict[str, Any]] = []
+    for line in label_path.read_text(encoding="utf-8").splitlines():
+        parts = line.strip().split()
+        if len(parts) < 10:
+            continue
+        if int(parts[0]) != frame_id:
+            continue
+        raw_type = parts[2]
+        if raw_type not in ignore_classes:
+            continue
+        x1, y1, x2, y2 = float(parts[6]), float(parts[7]), float(parts[8]), float(parts[9])
+        if x2 <= x1 or y2 <= y1:
+            continue
+        out.append(
+            {
+                "raw_type": raw_type,
+                "box2d": [round(x1, 2), round(y1, 2), round(x2, 2), round(y2, 2)],
+            }
+        )
+    return out
+
+
 def build_frame_review_bundle(
     root_dir: Path,
     seq_id: str,
     frame_id: int,
     dataset_cfg: DatasetConfig,
     max_lidar_pts: int = 5000,
+    max_bev_pts: int = 2500,
 ) -> dict[str, Any]:
-    """Build a compact 2D box + projected LiDAR point bundle for the Review-by-Exception canvas."""
+    """Build a compact 2D/3D box + projected LiDAR + BEV bundle for Review-by-Exception."""
     if not _SAFE_SEQ_ID_RE.match(seq_id):
         raise ValueError(f"Invalid seq_id: {seq_id!r}")
     if frame_id < 0:
@@ -146,11 +179,13 @@ def build_frame_review_bundle(
             pass
 
     label_path = root_dir / "training" / "label_02" / f"{seq_id}.txt"
+    ignore_set = set(dataset_cfg.ignore_classes)
     boxes: list[dict[str, Any]] = []
+    boxes3d: list[dict[str, Any]] = []
+    ignored_boxes: list[dict[str, Any]] = []
     if label_path.is_file():
-        frames, _ = parse_kitti_tracking_labels(
-            label_path, dataset_cfg.class_map, set(dataset_cfg.ignore_classes)
-        )
+        frames, _ = parse_kitti_tracking_labels(label_path, dataset_cfg.class_map, ignore_set)
+        ignored_boxes = _parse_ignored_boxes_for_frame(label_path, frame_id, ignore_set)
         for obj in frames.get(frame_id, []):
             sl = tag_object_slices(obj, dataset_cfg.slices)
             boxes.append(
@@ -176,16 +211,31 @@ def build_frame_review_bundle(
                     },
                 }
             )
+            boxes3d.append(
+                {
+                    "track_id": obj.track_id,
+                    "canonical_class": obj.canonical_class,
+                    "x": round(obj.box3d.x, 3),
+                    "y": round(obj.box3d.y, 3),
+                    "z": round(obj.box3d.z, 3),
+                    "h": round(obj.box3d.h, 3),
+                    "w": round(obj.box3d.w, 3),
+                    "l": round(obj.box3d.l, 3),
+                    "rotation_y": round(obj.box3d.rotation_y, 4),
+                }
+            )
 
     calib_path = root_dir / "training" / "calib" / f"{seq_id}.txt"
     velo_path = root_dir / "training" / "velodyne" / seq_id / f"{frame_id:06d}.bin"
     lidar_points: list[list[float]] = []
+    bev_lidar_xz: list[list[float]] = []
     lidar_available = False
     if calib_path.is_file() and velo_path.is_file():
         lidar_available = True
         calib = parse_kitti_calib(calib_path)
         pts_velo = load_velodyne_bin(velo_path)
-        uv, depth_z = velo_to_image(pts_velo, calib)
+        pts_cam = velo_to_cam_rect(pts_velo, calib)
+        uv, depth_z = cam_rect_to_image(pts_cam, calib)
         geom = dataset_cfg.geometry
         mask = (
             (depth_z >= geom.min_depth_m)
@@ -210,6 +260,21 @@ def build_frame_review_bundle(
                 for i in idxs
             ]
 
+        bev_mask = (
+            (pts_cam[:, 2] >= 0.5)
+            & (pts_cam[:, 2] <= 65.0)
+            & (pts_cam[:, 0] >= -30.0)
+            & (pts_cam[:, 0] <= 30.0)
+        )
+        bev_pts = pts_cam[bev_mask]
+        nb = int(bev_pts.shape[0])
+        if nb > 0:
+            bstep = max(1, (nb + max_bev_pts - 1) // max_bev_pts)
+            bev_lidar_xz = [
+                [round(float(bev_pts[i, 0]), 2), round(float(bev_pts[i, 2]), 2)]
+                for i in range(0, nb, bstep)
+            ]
+
     return {
         "seq_id": seq_id,
         "frame_id": frame_id,
@@ -218,5 +283,8 @@ def build_frame_review_bundle(
         "image_size": [img_w, img_h],
         "lidar_available": lidar_available,
         "lidar_points": lidar_points,
+        "bev_lidar_xz": bev_lidar_xz,
         "boxes": boxes,
+        "boxes3d": boxes3d,
+        "ignored_boxes": ignored_boxes,
     }

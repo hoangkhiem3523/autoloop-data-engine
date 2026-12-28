@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -27,9 +28,44 @@ if _SRC_DIR.is_dir() and str(_SRC_DIR) not in sys.path:
 from autoloop.core.schemas import Box2D  # noqa: E402
 from autoloop.mining.vlm_critic import (  # noqa: E402
     build_vlm_critic_prompt,
+    call_openai_compat_vlm,
     compute_cross_modal_disagreement,
     parse_vlm_response,
 )
+
+_DEFAULT_IGNORE_CLASSES: set[str] = {"DontCare", "Truck", "Tram", "Misc", "Person"}
+
+
+def _load_ignore_boxes_map(
+    label_root: Path | None,
+    seq_ids: set[str],
+    ignore_classes: set[str] | None = None,
+) -> dict[tuple[str, int], list[Box2D]]:
+    """Parse KITTI ignore-class boxes (DontCare/Truck/Tram/Misc/Person) per (seq_id, frame_id)."""
+    if label_root is None or not label_root.is_dir():
+        return {}
+    ign = ignore_classes or _DEFAULT_IGNORE_CLASSES
+    out: dict[tuple[str, int], list[Box2D]] = {}
+    for seq_id in seq_ids:
+        lbl_path = label_root / f"{seq_id}.txt"
+        if not lbl_path.is_file():
+            continue
+        for line in lbl_path.read_text(encoding="utf-8").splitlines():
+            parts = line.strip().split()
+            if len(parts) < 10:
+                continue
+            if parts[2] not in ign:
+                continue
+            fid = int(parts[0])
+            box = Box2D(
+                x1=float(parts[6]),
+                y1=float(parts[7]),
+                x2=float(parts[8]),
+                y2=float(parts[9]),
+            )
+            if box.is_valid:
+                out.setdefault((seq_id, fid), []).append(box)
+    return out
 from autoloop.models.base import Detection2D  # noqa: E402
 
 
@@ -113,6 +149,10 @@ def run_vlm_critic_job(
     max_frames: int | None = None,
     mock_offline: bool = False,
     canonical_classes: list[str] | None = None,
+    backend: str = "qwen",
+    api_base_url: str | None = None,
+    api_key_env: str = "AUTOLOOP_VLM_API_KEY",
+    label_root: Path | None = None,
 ) -> dict[str, int]:
     classes = canonical_classes or ["car", "pedestrian", "cyclist"]
     gate = json.loads(stage1_gate_path.read_text(encoding="utf-8"))
@@ -122,9 +162,25 @@ def run_vlm_critic_job(
     if max_frames is not None:
         pending = pending[:max_frames]
 
-    prompt = build_vlm_critic_prompt(classes)
+    if backend not in ("qwen", "openai-compat"):
+        raise ValueError(f"Unsupported backend '{backend}'. Choose 'qwen' or 'openai-compat'.")
+
+    api_key = ""
+    if not mock_offline and backend == "openai-compat":
+        if not api_base_url:
+            raise ValueError("--api-base-url is required when --backend openai-compat")
+        api_key = os.environ.get(api_key_env, "")
+        if not api_key:
+            raise ValueError(f"Missing API key in environment variable '{api_key_env}'")
+
+    ignore_map = _load_ignore_boxes_map(label_root, {str(r["seq_id"]) for r in pending})
+    prompt = build_vlm_critic_prompt(classes, include_qc_guideline=True)
     output_jsonl.parent.mkdir(parents=True, exist_ok=True)
-    model, processor = (None, None) if mock_offline else _load_qwen_vl(model_name, load_in_4bit)
+    model, processor = (
+        (None, None)
+        if (mock_offline or backend != "qwen")
+        else _load_qwen_vl(model_name, load_in_4bit)
+    )
 
     processed = 0
     with output_jsonl.open("a", encoding="utf-8") as fh:
@@ -135,17 +191,27 @@ def run_vlm_critic_job(
             img_w, img_h = int(rec.get("img_w", 1242)), int(rec.get("img_h", 375))
             if mock_offline:
                 raw_text = "[]"
+            elif backend == "openai-compat":
+                raw_text = call_openai_compat_vlm(
+                    img_path, prompt, model_name, api_base_url or "", api_key
+                )
             else:
                 raw_text = _infer_single_image(model, processor, img_path, prompt)
 
             vlm_dets = parse_vlm_response(raw_text, img_w, img_h, classes)
             student_dets = _deserialize_dets(rec.get("student_dets", []))
-            fb = compute_cross_modal_disagreement(frame_id, student_dets, vlm_dets)
+            fb = compute_cross_modal_disagreement(
+                frame_id,
+                student_dets,
+                vlm_dets,
+                ignore_boxes=ignore_map.get((seq_id, frame_id)),
+            )
 
             out_row = {
                 "seq_id": seq_id,
                 "frame_id": frame_id,
                 "model": "mock-offline" if mock_offline else model_name,
+                "backend": backend,
                 "disagreement_score": fb.disagreement_score,
                 "rationale": fb.rationale,
                 "stats": fb.raw_response,
@@ -166,11 +232,15 @@ def run_vlm_critic_job(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Resumable gated Qwen2.5-VL Critic runner")
+    parser = argparse.ArgumentParser(description="Resumable gated VLM Critic runner")
     parser.add_argument("--stage1-gate", type=Path, required=True)
     parser.add_argument("--image-root", type=Path, required=True)
     parser.add_argument("--output-jsonl", type=Path, default=Path("vlm_critic_outputs.jsonl"))
     parser.add_argument("--model", type=str, default="Qwen/Qwen2.5-VL-3B-Instruct")
+    parser.add_argument("--backend", choices=["qwen", "openai-compat"], default="qwen")
+    parser.add_argument("--api-base-url", type=str, default=None)
+    parser.add_argument("--api-key-env", type=str, default="AUTOLOOP_VLM_API_KEY")
+    parser.add_argument("--label-root", type=Path, default=None)
     parser.add_argument("--load-in-4bit", action="store_true")
     parser.add_argument("--max-frames", type=int, default=None)
     parser.add_argument("--mock-offline", action="store_true")
@@ -184,6 +254,10 @@ def main() -> None:
         load_in_4bit=args.load_in_4bit,
         max_frames=args.max_frames,
         mock_offline=args.mock_offline,
+        backend=args.backend,
+        api_base_url=args.api_base_url,
+        api_key_env=args.api_key_env,
+        label_root=args.label_root,
     )
     print(json.dumps(stats, indent=2))
 

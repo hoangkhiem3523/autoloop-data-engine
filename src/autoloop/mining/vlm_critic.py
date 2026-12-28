@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import math
+import mimetypes
 import re
+import urllib.error
+import urllib.request
+from pathlib import Path
 from typing import Literal
 
 from autoloop.core.schemas import Box2D
@@ -31,16 +36,90 @@ _CLASS_SYNONYMS: dict[str, str] = {
 }
 
 
-def build_vlm_critic_prompt(canonical_classes: list[str]) -> str:
-    """Build a concise JSON-only detection prompt tailored for Qwen2.5-VL."""
+def build_vlm_critic_prompt(
+    canonical_classes: list[str],
+    include_qc_guideline: bool = True,
+) -> str:
+    """Build a concise JSON-only detection prompt aligned with docs/qc_guideline.md."""
     cls_list = ", ".join(canonical_classes)
-    return (
+    base = (
         f"Detect all visible road objects belonging to: [{cls_list}]. "
         "Return ONLY a JSON array where each element has keys: "
         '"label" (string), "bbox_2d" ([x1, y1, x2, y2] in [0, 1000] normalized coordinates), '
         'and "confidence" (0.0-1.0). '
         "If none are visible, return []."
     )
+    if not include_qc_guideline:
+        return base
+    rules = (
+        " QC taxonomy rules (v1.0): "
+        "include vans/SUVs/pickups inside 'car'; "
+        "label 'cyclist' ONLY when a rider is on the bike using one combined box for rider+bike; "
+        "tightly box the visible part of occluded/truncated objects; "
+        "IGNORE heavy trucks, trams, trailers, riderless parked bikes, "
+        "and tiny distant horizon cars (<25 px tall)."
+    )
+    return base + rules
+
+
+def call_openai_compat_vlm(
+    image_path: Path,
+    prompt: str,
+    model: str,
+    base_url: str,
+    api_key: str,
+    timeout: int = 60,
+) -> str:
+    """Call an OpenAI-compatible Vision Chat Completions endpoint (stdlib urllib only)."""
+    if not image_path.is_file():
+        raise FileNotFoundError(f"Image not found: {image_path}")
+    if not api_key:
+        raise ValueError("API key is empty; set the configured environment variable.")
+    mime, _ = mimetypes.guess_type(str(image_path))
+    mime = mime or "image/png"
+    b64 = base64.b64encode(image_path.read_bytes()).decode("ascii")
+    endpoint = base_url.rstrip("/")
+    if not endpoint.endswith("/chat/completions"):
+        endpoint = f"{endpoint}/chat/completions"
+
+    body = {
+        "model": model,
+        "temperature": 0.0,
+        "max_tokens": 512,
+        "messages": [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": prompt},
+                    {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}},
+                ],
+            }
+        ],
+    }
+    req = urllib.request.Request(
+        endpoint,
+        data=json.dumps(body).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {api_key}",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            payload = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        raise RuntimeError(f"VLM API HTTP error {exc.code} calling {endpoint}") from exc
+    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+        raise RuntimeError(f"VLM API request failed: {exc}") from exc
+
+    choices = payload.get("choices") or []
+    if not choices:
+        return "[]"
+    content = (choices[0].get("message") or {}).get("content", "")
+    if isinstance(content, list):
+        return "".join(str(part.get("text", "")) for part in content if isinstance(part, dict))
+    return str(content)
 
 
 def _extract_json_payload(raw_text: str) -> object:
@@ -162,8 +241,15 @@ def compute_cross_modal_disagreement(
     student_dets: list[Detection2D],
     vlm_dets: list[Detection2D],
     iou_threshold: float = 0.45,
+    ignore_boxes: list[Box2D] | None = None,
+    ignore_ioa_threshold: float = 0.50,
 ) -> CriticFeedback:
-    """Compare student predictions vs VLM critic boxes with greedy 1-to-1 IoU matching."""
+    """Compare student predictions vs VLM critic boxes with greedy 1-to-1 IoU matching.
+
+    Unmatched VLM detections overlapping ``ignore_boxes`` (e.g., KITTI ``DontCare``/``Truck``)
+    at ``IoA >= ignore_ioa_threshold`` are excluded from ``vlm_only_misses`` and the
+    disagreement denominator (ADR-011).
+    """
     if not student_dets and not vlm_dets:
         return CriticFeedback(
             frame_id=frame_id,
@@ -175,6 +261,7 @@ def compute_cross_modal_disagreement(
                 "class_mismatches": 0,
                 "vlm_only_misses": 0,
                 "student_only_ghosts": 0,
+                "vlm_ignored_in_dontcare": 0,
             },
         )
 
@@ -201,9 +288,20 @@ def compute_cross_modal_disagreement(
         else:
             class_mismatch += 1
 
-    vlm_only = len(vlm_dets) - len(matched_v)
+    vlm_ignored = 0
+    vlm_only = 0
+    ign_list = ignore_boxes or []
+    for vi, vd in enumerate(vlm_dets):
+        if vi in matched_v:
+            continue
+        if ign_list and any(vd.box2d.ioa(ib) >= ignore_ioa_threshold for ib in ign_list):
+            vlm_ignored += 1
+        else:
+            vlm_only += 1
+
     student_only = len(student_dets) - len(matched_s)
-    denom = len(student_dets) + len(vlm_dets)
+    effective_vlm_count = len(vlm_dets) - vlm_ignored
+    denom = len(student_dets) + effective_vlm_count
     f1_same = (2.0 * same_class / denom) if denom > 0 else 1.0
     disagreement = round(min(1.0, max(0.0, 1.0 - f1_same)), 4)
 
@@ -214,6 +312,8 @@ def compute_cross_modal_disagreement(
         parts.append(f"{student_only} student-only ghost(s)")
     if class_mismatch > 0:
         parts.append(f"{class_mismatch} class mismatch(es)")
+    if vlm_ignored > 0:
+        parts.append(f"{vlm_ignored} ignored in DontCare")
     rationale = ", ".join(parts) if parts else "full agreement"
 
     return CriticFeedback(
@@ -226,5 +326,6 @@ def compute_cross_modal_disagreement(
             "class_mismatches": class_mismatch,
             "vlm_only_misses": vlm_only,
             "student_only_ghosts": student_only,
+            "vlm_ignored_in_dontcare": vlm_ignored,
         },
     )

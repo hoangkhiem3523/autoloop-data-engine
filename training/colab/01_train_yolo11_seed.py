@@ -38,6 +38,9 @@ def main() -> None:
     parser.add_argument("--imgsz", type=int, default=1280)
     parser.add_argument("--batch", type=int, default=16)
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--patience", type=int, default=8)
+    parser.add_argument("--cos-lr", action="store_true")
+    parser.add_argument("--lr0", type=float, default=0.005)
     parser.add_argument("--project", type=str, default="runs/seed_yolo11s")
     parser.add_argument("--name", type=str, default="train")
     parser.add_argument("--metrics-out", type=Path, default=Path("seed_metrics.json"))
@@ -52,6 +55,9 @@ def main() -> None:
         imgsz=args.imgsz,
         batch=args.batch,
         seed=args.seed,
+        patience=args.patience,
+        cos_lr=args.cos_lr,
+        lr0=args.lr0,
         project=args.project,
         name=args.name,
         deterministic=True,
@@ -71,6 +77,9 @@ def main() -> None:
         "imgsz": args.imgsz,
         "batch": args.batch,
         "seed": args.seed,
+        "patience": args.patience,
+        "cos_lr": args.cos_lr,
+        "lr0": args.lr0,
         "val": _extract_metrics(val_res, names),
         "golden_test": _extract_metrics(test_res, names),
     }
