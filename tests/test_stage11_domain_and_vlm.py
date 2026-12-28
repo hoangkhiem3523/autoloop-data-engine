@@ -21,6 +21,9 @@ from autoloop.data.kitti_tracking import create_synthetic_kitti_tracking
 from autoloop.mining.vlm_critic import (
     build_vlm_critic_prompt,
     compute_cross_modal_disagreement,
+    parse_vlm_response,
+    rescale_qwen25_vlm_jsonl,
+    resolve_vlm_coord_mode,
 )
 from autoloop.models.base import Detection2D
 from autoloop.review.store import build_frame_review_bundle
@@ -187,4 +190,110 @@ def test_colab_notebooks_are_valid_nbformat4() -> None:
         for cell in nb["cells"]:
             assert cell["cell_type"] in ("markdown", "code")
             assert cell["source"] and "".join(cell["source"]).strip()
+
+
+def test_adr013_qwen25_pixel_mode_and_lossless_jsonl_recovery(tmp_path: Path) -> None:
+    assert resolve_vlm_coord_mode("Qwen/Qwen2.5-VL-7B-Instruct") == "pixel"
+    assert resolve_vlm_coord_mode("Qwen/Qwen2-VL-7B-Instruct") == "qwen1000"
+    assert resolve_vlm_coord_mode("some-other-vlm") == "auto"
+
+    # Prompt matches coordinate convention
+    p_px = build_vlm_critic_prompt(["car"], coord_mode="pixel")
+    assert "absolute image pixel coordinates" in p_px
+
+    # Auto mode must NOT shrink native pixel KITTI boxes when max_x <= 1000 and max_y <= 375
+    raw_px = '[{"label":"car","bbox_2d":[286,154,423,257],"confidence":0.9}]'
+    dets_px = parse_vlm_response(raw_px, 1242, 375, ["car"], coord_mode="auto")
+    assert dets_px[0].box2d.x1 == pytest.approx(286.0)
+    assert dets_px[0].box2d.y1 == pytest.approx(154.0)
+    assert dets_px[0].box2d.x2 == pytest.approx(423.0)
+    assert dets_px[0].box2d.y2 == pytest.approx(257.0)
+
+    # Auto mode STILL scales normalized [0..1000] boxes when y2 > img_h
+    raw_norm = '[{"label":"car","bbox_2d":[100,200,300,600],"confidence":0.9}]'
+    dets_norm = parse_vlm_response(raw_norm, 1242, 375, ["car"], coord_mode="auto")
+    assert dets_norm[0].box2d.x1 == pytest.approx(124.2)
+    assert dets_norm[0].box2d.y2 == pytest.approx(225.0)
+
+    # Lossless JSONL rescaler recovers real live Colab row 0 exactly
+    gate_path = tmp_path / "gate.json"
+    gate_path.write_text(
+        json.dumps(
+            {
+                "records": [
+                    {
+                        "seq_id": "0000",
+                        "frame_id": 10,
+                        "img_w": 1242,
+                        "img_h": 375,
+                        "student_dets": [
+                            {"canonical_class": "car", "score": 0.9, "box2d": [286, 154, 423, 257]}
+                        ],
+                    },
+                    {
+                        "seq_id": "0000",
+                        "frame_id": 11,
+                        "img_w": 1242,
+                        "img_h": 375,
+                        "student_dets": [
+                            {"canonical_class": "car", "score": 0.9, "box2d": [900, 150, 1100, 260]}
+                        ],
+                    },
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    vlm_path = tmp_path / "vlm.jsonl"
+    vlm_path.write_text(
+        "\n".join(
+            [
+                json.dumps(
+                    {
+                        "seq_id": "0000",
+                        "frame_id": 10,
+                        "disagreement_score": 1.0,
+                        "stats": {"matched_same_class": 0},
+                        "vlm_boxes": [
+                            {
+                                "canonical_class": "car",
+                                "score": 0.9,
+                                "box2d": [355.212, 57.75, 525.366, 96.375],
+                            }
+                        ],
+                    }
+                ),
+                json.dumps(
+                    {
+                        "seq_id": "0000",
+                        "frame_id": 11,
+                        "disagreement_score": 0.0,
+                        "stats": {"matched_same_class": 1},
+                        "vlm_boxes": [
+                            {
+                                "canonical_class": "car",
+                                "score": 0.9,
+                                "box2d": [900.0, 150.0, 1100.0, 260.0],
+                            }
+                        ],
+                    }
+                ),
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    summary = rescale_qwen25_vlm_jsonl(vlm_path, gate_path, vlm_path)
+    assert summary["rows_total"] == 2
+    assert summary["rows_rescaled"] == 1
+    assert summary["mean_disagree_before"] == 0.5
+    assert summary["mean_disagree_after"] == 0.0
+    assert summary["zero_match_before"] == 1
+    assert summary["zero_match_after"] == 0
+
+    fixed = [json.loads(ln) for ln in vlm_path.read_text(encoding="utf-8").splitlines()]
+    assert fixed[0]["vlm_boxes"][0]["box2d"] == [286.0, 154.0, 423.0, 257.0]
+    assert fixed[1]["vlm_boxes"][0]["box2d"] == [900.0, 150.0, 1100.0, 260.0]
+    assert "coord_rescaled_adr013" not in fixed[1]
+
 

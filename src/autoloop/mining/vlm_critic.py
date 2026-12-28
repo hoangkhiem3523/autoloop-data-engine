@@ -6,11 +6,12 @@ import base64
 import json
 import math
 import mimetypes
+import os
 import re
 import urllib.error
 import urllib.request
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from autoloop.core.schemas import Box2D
 from autoloop.models.base import CriticFeedback, Detection2D
@@ -36,16 +37,32 @@ _CLASS_SYNONYMS: dict[str, str] = {
 }
 
 
+def resolve_vlm_coord_mode(model_name: str) -> Literal["auto", "qwen1000", "pixel"]:
+    """Choose default bbox coordinate mode based on known VLM family conventions (ADR-013)."""
+    lower = model_name.lower()
+    if "qwen2.5-vl" in lower or "qwen2_5_vl" in lower:
+        return "pixel"
+    if "qwen2-vl" in lower or "qwen2_vl" in lower:
+        return "qwen1000"
+    return "auto"
+
+
 def build_vlm_critic_prompt(
     canonical_classes: list[str],
     include_qc_guideline: bool = True,
+    coord_mode: Literal["auto", "qwen1000", "pixel"] = "auto",
 ) -> str:
     """Build a concise JSON-only detection prompt aligned with docs/qc_guideline.md."""
     cls_list = ", ".join(canonical_classes)
+    coord_desc = (
+        '"bbox_2d" ([x1, y1, x2, y2] in absolute image pixel coordinates)'
+        if coord_mode == "pixel"
+        else '"bbox_2d" ([x1, y1, x2, y2] in [0, 1000] normalized coordinates)'
+    )
     base = (
         f"Detect all visible road objects belonging to: [{cls_list}]. "
         "Return ONLY a JSON array where each element has keys: "
-        '"label" (string), "bbox_2d" ([x1, y1, x2, y2] in [0, 1000] normalized coordinates), '
+        f'"label" (string), {coord_desc}, '
         'and "confidence" (0.0-1.0). '
         "If none are visible, return []."
     )
@@ -191,6 +208,8 @@ def parse_vlm_response(
     allowed = {c.lower() for c in canonical_classes}
     raw_entries: list[tuple[str, float, list[float]]] = []
     max_coord = 0.0
+    max_x = 0.0
+    max_y = 0.0
 
     for item in items:
         if not isinstance(item, dict):
@@ -209,11 +228,15 @@ def parse_vlm_response(
         if not all(math.isfinite(v) for v in vals):
             continue
         max_coord = max(max_coord, max(vals))
+        max_x = max(max_x, vals[0], vals[2])
+        max_y = max(max_y, vals[1], vals[3])
         conf = _safe_confidence(item.get("confidence", item.get("score", 0.8)))
         raw_entries.append((mapped, conf, vals))
 
+    # Avoid mis-scaling Qwen2.5-VL native pixel outputs on ultra-wide frames (e.g. 1242x375)
+    # where max_x <= 1000 and max_y <= img_h (ADR-013).
     scale_from_1000 = coord_mode == "qwen1000" or (
-        coord_mode == "auto" and max_coord <= 1000.0 and max(img_w, img_h) > 1000
+        coord_mode == "auto" and max_coord <= 1000.0 and (max_y > img_h or max_x > img_w)
     )
 
     detections: list[Detection2D] = []
@@ -329,3 +352,144 @@ def compute_cross_modal_disagreement(
             "vlm_ignored_in_dontcare": vlm_ignored,
         },
     )
+
+
+def was_box_list_misscaled_from_1000(
+    boxes: list[dict[str, Any]], img_w: int, img_h: int
+) -> bool:
+    """Detect Qwen2.5-VL pixel boxes mistakenly scaled by (img_w/1000, img_h/1000) (ADR-013)."""
+    if not boxes or img_w <= 0 or img_h <= 0:
+        return False
+    has_non_int_orig = False
+    max_orig_y2 = 0.0
+    max_inv_x = 0.0
+    max_inv_y = 0.0
+    for item in boxes:
+        coords = item.get("box2d")
+        if not isinstance(coords, (list, tuple)) or len(coords) != 4:
+            return False
+        try:
+            x1, y1, x2, y2 = (float(v) for v in coords)
+        except (TypeError, ValueError):
+            return False
+        if not all(math.isfinite(v) for v in (x1, y1, x2, y2)):
+            return False
+        for v in (x1, y1, x2, y2):
+            if abs(v - round(v)) > 1e-3:
+                has_non_int_orig = True
+        inv_x1 = x1 * 1000.0 / img_w
+        inv_y1 = y1 * 1000.0 / img_h
+        inv_x2 = x2 * 1000.0 / img_w
+        inv_y2 = y2 * 1000.0 / img_h
+        for iv in (inv_x1, inv_y1, inv_x2, inv_y2):
+            if abs(iv - round(iv)) > 1e-2:
+                return False
+        max_orig_y2 = max(max_orig_y2, y2)
+        max_inv_x = max(max_inv_x, inv_x1, inv_x2)
+        max_inv_y = max(max_inv_y, inv_y1, inv_y2)
+
+    if max_inv_x > 1000.5 or max_inv_y > img_h + 1.0:
+        return False
+    return has_non_int_orig or (max_orig_y2 <= img_h * 0.42 < max_inv_y)
+
+
+def rescale_qwen25_vlm_jsonl(
+    vlm_jsonl_path: Path,
+    stage1_gate_path: Path,
+    output_jsonl_path: Path,
+    ignore_boxes_by_key: dict[tuple[str, int], list[Box2D]] | None = None,
+) -> dict[str, Any]:
+    """Losslessly invert accidentally [0..1000]-scaled Qwen2.5-VL pixel boxes in a JSONL."""
+    gate = json.loads(stage1_gate_path.read_text(encoding="utf-8"))
+    meta_by_key: dict[tuple[str, int], tuple[int, int, list[Detection2D]]] = {}
+    for rec in gate.get("records", []):
+        key = (str(rec["seq_id"]), int(rec["frame_id"]))
+        iw = int(rec.get("img_w", 1242))
+        ih = int(rec.get("img_h", 375))
+        sdets: list[Detection2D] = []
+        for item in rec.get("student_dets", []):
+            b = item["box2d"]
+            sdets.append(
+                Detection2D(
+                    canonical_class=str(item["canonical_class"]),
+                    score=float(item.get("score", 0.5)),
+                    box2d=Box2D(x1=float(b[0]), y1=float(b[1]), x2=float(b[2]), y2=float(b[3])),
+                )
+            )
+        meta_by_key[key] = (iw, ih, sdets)
+
+    rows_total = 0
+    rows_rescaled = 0
+    disagree_before_sum = 0.0
+    disagree_after_sum = 0.0
+    zero_match_before = 0
+    zero_match_after = 0
+    out_lines: list[str] = []
+    ign_map = ignore_boxes_by_key or {}
+
+    for raw_line in vlm_jsonl_path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        row = json.loads(line)
+        rows_total += 1
+        seq_id = str(row["seq_id"])
+        frame_id = int(row["frame_id"])
+        key = (seq_id, frame_id)
+        disagree_before_sum += float(row.get("disagreement_score", 0.0))
+        stats_before = row.get("stats") or {}
+        if int(stats_before.get("matched_same_class", 0)) == 0:
+            zero_match_before += 1
+
+        img_w, img_h, student_dets = meta_by_key.get(key, (1242, 375, []))
+        raw_boxes = list(row.get("vlm_boxes") or [])
+        if was_box_list_misscaled_from_1000(raw_boxes, img_w, img_h):
+            rows_rescaled += 1
+            fixed_boxes: list[dict[str, Any]] = []
+            vlm_dets: list[Detection2D] = []
+            for item in raw_boxes:
+                x1, y1, x2, y2 = (float(v) for v in item["box2d"])
+                nx1 = max(0.0, min(float(img_w), round(x1 * 1000.0 / img_w, 2)))
+                ny1 = max(0.0, min(float(img_h), round(y1 * 1000.0 / img_h, 2)))
+                nx2 = max(0.0, min(float(img_w), round(x2 * 1000.0 / img_w, 2)))
+                ny2 = max(0.0, min(float(img_h), round(y2 * 1000.0 / img_h, 2)))
+                box = Box2D(x1=nx1, y1=ny1, x2=nx2, y2=ny2)
+                if not box.is_valid:
+                    continue
+                cls_name = str(item["canonical_class"])
+                sc = _safe_confidence(item.get("score", 0.8))
+                fixed_boxes.append(
+                    {"canonical_class": cls_name, "score": sc, "box2d": [nx1, ny1, nx2, ny2]}
+                )
+                vlm_dets.append(Detection2D(canonical_class=cls_name, score=sc, box2d=box))
+            fb = compute_cross_modal_disagreement(
+                frame_id,
+                student_dets,
+                vlm_dets,
+                ignore_boxes=ign_map.get(key),
+            )
+            row["vlm_boxes"] = fixed_boxes
+            row["disagreement_score"] = fb.disagreement_score
+            row["rationale"] = fb.rationale
+            row["stats"] = fb.raw_response
+            row["coord_rescaled_adr013"] = True
+
+        disagree_after_sum += float(row.get("disagreement_score", 0.0))
+        stats_after = row.get("stats") or {}
+        if int(stats_after.get("matched_same_class", 0)) == 0:
+            zero_match_after += 1
+        out_lines.append(json.dumps(row, ensure_ascii=False))
+
+    output_jsonl_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = output_jsonl_path.with_suffix(".jsonl.tmp")
+    tmp_path.write_text("\n".join(out_lines) + ("\n" if out_lines else ""), encoding="utf-8")
+    os.replace(tmp_path, output_jsonl_path)
+
+    return {
+        "rows_total": rows_total,
+        "rows_rescaled": rows_rescaled,
+        "mean_disagree_before": round(disagree_before_sum / rows_total, 4) if rows_total else 0.0,
+        "mean_disagree_after": round(disagree_after_sum / rows_total, 4) if rows_total else 0.0,
+        "zero_match_before": zero_match_before,
+        "zero_match_after": zero_match_after,
+    }

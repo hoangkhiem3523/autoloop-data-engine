@@ -114,3 +114,12 @@ Every structural, mathematical, and operational choice in **AutoLoop Data Engine
 - **Evidence:** Local Windows RTX 3050 (4 GB VRAM) cannot compile `spconv`/`OpenPCDet` cleanly; Stage 2 evaluation and mining must run deterministically at `0 CU` locally while keeping Colab L4 training swappable.
 - **Decision:** Implement pure-NumPy Sutherland-Hodgman rotated BEV IoU and KITTI bottom-center (`+Y` down) 3D IoU in `src/autoloop/eval/eval_3d.py` with fail-closed regression gating; build `src/autoloop/mining/critic_3d.py` checking 3D↔2D projection IoU, ghost/missed 3D, class conflicts, empty 3D boxes, and physical dimension priors; add sequence-isolated KITTI Object 3D exporter (`src/autoloop/data/kitti3d_export.py`); and ship lazy-imported `OpenPCDet` (primary) / `MMDet3D` (Plan B) adapters with Colab L4 scripts `04_smoke_test_pointpillars.py` and `05_train_pointpillars.py`.
 - **Fail-Closed Guardrails & Rollback Trigger:** CCW polygon winding normalization tested on identical/rotated boxes (`IoU == 1.0`); `build_stage2_mining_queue()` raises on any `val`/`golden_test` sequence.
+
+---
+
+## ADR-013: `Qwen2.5-VL` Native Pixel Coordinate Mode & Lossless JSONL Recovery
+- **Status:** Accepted
+- **Risk Level:** medium
+- **Evidence:** Live Colab L4 run (`vlm_critic_7b.jsonl`, `989` rows): `774/989` frames had `matched_same_class == 0` (`mean_disagree = 0.8869`), with `vlm_y1/y2` median collapsed to `66.0 / 85.5 px`. Inverting row 0's box `[355.212, 57.75, 525.366, 96.375]` by `(1000/1242, 1000/375)` yielded exact integers `[286, 154, 423, 257]`, proving `Qwen2.5-VL-7B` emits native pixel coordinates while `coord_mode="auto"` mistook frames with `max_x <= 1000` on ultra-wide `1242×375` KITTI images for `[0..1000]` normalized outputs.
+- **Decision:** Add `resolve_vlm_coord_mode()` (`"pixel"` for `Qwen2.5-VL`, `"qwen1000"` for `Qwen2-VL`), align `build_vlm_critic_prompt()` coordinate instructions, tighten `coord_mode="auto"` to require `max_y > img_h or max_x > img_w` before scaling from `1000`, and add `rescale_qwen25_vlm_jsonl()` (`02_run_vlm_critic.py --rescale-existing`) to losslessly recover already-computed JSONL outputs in ~2 seconds with zero wasted Colab CU.
+- **Fail-Closed Guardrails & Rollback Trigger:** Recovery only transforms rows whose inverted coordinates match exact integers within `1e-2` and stay inside image bounds, leaving native pixel rows untouched. Atomic `.tmp` + `os.replace()` write prevents partial file corruption.

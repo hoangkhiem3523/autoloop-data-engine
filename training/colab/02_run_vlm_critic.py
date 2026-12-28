@@ -32,6 +32,8 @@ from autoloop.mining.vlm_critic import (  # noqa: E402
     call_openai_compat_vlm,
     compute_cross_modal_disagreement,
     parse_vlm_response,
+    rescale_qwen25_vlm_jsonl,
+    resolve_vlm_coord_mode,
 )
 
 _DEFAULT_IGNORE_CLASSES: set[str] = {"DontCare", "Truck", "Tram", "Misc", "Person"}
@@ -174,8 +176,9 @@ def run_vlm_critic_job(
         if not api_key:
             raise ValueError(f"Missing API key in environment variable '{api_key_env}'")
 
+    coord_mode = resolve_vlm_coord_mode(model_name)
     ignore_map = _load_ignore_boxes_map(label_root, {str(r["seq_id"]) for r in pending})
-    prompt = build_vlm_critic_prompt(classes, include_qc_guideline=True)
+    prompt = build_vlm_critic_prompt(classes, include_qc_guideline=True, coord_mode=coord_mode)
     output_jsonl.parent.mkdir(parents=True, exist_ok=True)
     model, processor = (
         (None, None)
@@ -201,7 +204,9 @@ def run_vlm_critic_job(
             else:
                 raw_text = _infer_single_image(model, processor, img_path, prompt)
 
-            vlm_dets = parse_vlm_response(raw_text, img_w, img_h, classes)
+            vlm_dets = parse_vlm_response(
+                raw_text, img_w, img_h, classes, coord_mode=coord_mode
+            )
             student_dets = _deserialize_dets(rec.get("student_dets", []))
             fb = compute_cross_modal_disagreement(
                 frame_id,
@@ -257,7 +262,25 @@ def main() -> None:
     parser.add_argument("--load-in-4bit", action="store_true")
     parser.add_argument("--max-frames", type=int, default=None)
     parser.add_argument("--mock-offline", action="store_true")
+    parser.add_argument(
+        "--rescale-existing",
+        action="store_true",
+        help="Losslessly fix accidentally [0..1000]-scaled Qwen2.5-VL boxes in --output-jsonl.",
+    )
     args = parser.parse_args()
+
+    if args.rescale_existing:
+        gate_data = json.loads(args.stage1_gate.read_text(encoding="utf-8"))
+        seq_ids = {str(r["seq_id"]) for r in gate_data.get("records", [])}
+        ign_map = _load_ignore_boxes_map(args.label_root, seq_ids)
+        summary = rescale_qwen25_vlm_jsonl(
+            vlm_jsonl_path=args.output_jsonl,
+            stage1_gate_path=args.stage1_gate,
+            output_jsonl_path=args.output_jsonl,
+            ignore_boxes_by_key=ign_map,
+        )
+        print(json.dumps(summary, indent=2))
+        return
 
     stats = run_vlm_critic_job(
         stage1_gate_path=args.stage1_gate,
