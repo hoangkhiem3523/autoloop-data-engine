@@ -63,12 +63,22 @@ def main() -> None:
     parser.add_argument("--out-json", type=Path, default=Path("onnx_bench.json"))
     args = parser.parse_args()
 
+    import torch
     from ultralytics import YOLO
 
+    has_cuda = bool(torch.cuda.is_available())
     args.output_dir.mkdir(parents=True, exist_ok=True)
+    fp16_kwargs: dict[str, Any] = {
+        "format": "onnx",
+        "imgsz": args.imgsz,
+        "half": True,
+        "simplify": True,
+    }
+    if has_cuda:
+        fp16_kwargs["device"] = 0
     variants = [
         ("FP32", {"format": "onnx", "imgsz": args.imgsz, "simplify": True}),
-        ("FP16", {"format": "onnx", "imgsz": args.imgsz, "half": True, "simplify": True}),
+        ("FP16", fp16_kwargs),
         (
             "INT8",
             {
@@ -84,24 +94,35 @@ def main() -> None:
     results: list[dict[str, Any]] = []
     fp32_map50: float | None = None
     for precision, export_kwargs in variants:
-        model = YOLO(str(args.weights))
-        exported = Path(model.export(**export_kwargs))
-        target = args.output_dir / f"{args.weights.stem}_{precision.lower()}.onnx"
-        shutil.copy2(exported, target)
+        try:
+            model = YOLO(str(args.weights))
+            exported = Path(model.export(**export_kwargs))
+            target = args.output_dir / f"{args.weights.stem}_{precision.lower()}.onnx"
+            shutil.copy2(exported, target)
 
-        eval_res = YOLO(str(target)).val(data=str(args.data_yaml), split="test", imgsz=args.imgsz)
-        map50 = round(float(eval_res.box.map50), 4)
-        if fp32_map50 is None:
-            fp32_map50 = map50
-        bench = _bench_onnx_file(target, imgsz=args.imgsz, runs=args.runs)
-        results.append(
-            {
-                "precision": precision,
-                "golden_test_mAP50": map50,
-                "delta_mAP50_vs_fp32": round(map50 - fp32_map50, 4),
-                **bench,
-            }
-        )
+            eval_res = YOLO(str(target)).val(
+                data=str(args.data_yaml), split="test", imgsz=args.imgsz
+            )
+            map50 = round(float(eval_res.box.map50), 4)
+            if fp32_map50 is None:
+                fp32_map50 = map50
+            bench = _bench_onnx_file(target, imgsz=args.imgsz, runs=args.runs)
+            results.append(
+                {
+                    "precision": precision,
+                    "golden_test_mAP50": map50,
+                    "delta_mAP50_vs_fp32": round(map50 - fp32_map50, 4),
+                    **bench,
+                }
+            )
+        except Exception as exc:
+            results.append(
+                {
+                    "precision": precision,
+                    "status": "failed",
+                    "error": str(exc),
+                }
+            )
 
     payload = {"weights": str(args.weights), "imgsz": args.imgsz, "variants": results}
     args.out_json.parent.mkdir(parents=True, exist_ok=True)
