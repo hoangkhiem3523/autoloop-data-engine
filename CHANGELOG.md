@@ -19,6 +19,17 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
   - Added `src/autoloop/mining/critic_3d.py` (`mine-3d` CLI) for 3D↔2D cross-modal disagreement, physical dimension priors, empty 3D box check, and leakage-free queue building.
   - Added sequence-isolated `src/autoloop/data/kitti3d_export.py` (`export-kitti3d` CLI), lazy-imported `src/autoloop/models/pointpillars.py` (`OpenPCDet` / `MMDet3D`), and Colab L4 scripts `04_smoke_test_pointpillars.py` / `05_train_pointpillars.py`.
   - Added `tests/test_stage11_domain_and_vlm.py` and `tests/test_stage2_3d_eval_and_critic.py`.
+- **`ADR-013` Qwen2.5-VL Native Pixel Coordinate Mode & Drive Resume (`36bb65b`, `68defa1`):**
+  - Added `resolve_vlm_coord_mode()` and lossless atomic `rescale_qwen25_vlm_jsonl()` recovery in `vlm_critic.py` plus `--rescale-existing` in `02_run_vlm_critic.py`.
+  - Added Drive resume mode and immediate per-step backup to Colab Stage 1.1 notebook.
+- **Full-Repository 12-Item Audit Fixes:**
+  - Fixed `kitti3d_export.py` to convert Tracking `calib` headers (`R_rect`/`Tr_velo_cam`/`Tr_imu_velo`) into canonical colon-delimited KITTI Object format (`R0_rect:`/`Tr_velo_to_cam:`/`Tr_imu_to_velo:`), mirror `test` samples into `testing/`, and support `--export-full-pool` (`ImageSets/train_pool.txt`).
+  - Added `convert_openpcdet_annos_to_autoloop()` and `convert_openpcdet_pkl_to_autoloop_json()` in `pointpillars.py` and fixed Notebook 02 Cell 5's `val`/`test`/`train_pool` split collision.
+  - Added `ADR-007`/`ADR-011` `Person` & `DontCare` ignore masking to `eval_3d.py` and `critic_3d.py` (`mine-3d` wired to `label_02`).
+  - Emitted `img_w`/`img_h` in `autoloop mine` (`stage1_gate.json`) with `PIL.Image` fallback in `02_run_vlm_critic.py`.
+  - Added `autoloop offboard-4d --all-sequences` and fixed Control Tower Playbook `STEP 03` / `STEP 06` flags, ONNX `FAILED` badge, FP32-only delta anchor in `03_export_and_bench_onnx.py`, and Stage 1.1 summary visibility in `server.py` / `dashboard.html`.
+  - Added OpenPCDet artifact sync (`ckpt/*.pth`, `eval/**/result.pkl`, `*.log`) to `05_train_pointpillars.py` and dynamic CUDA 12.x/13.0 `spconv` + `TORCH_CUDA_ARCH_LIST` setup in Notebook 02.
+  - Updated `.gitignore` to `.venv*/` for cross-OS Windows/Ubuntu isolation.
 
 <!-- Add upcoming changes under Added / Changed / Deprecated / Removed / Fixed / Security -->
 

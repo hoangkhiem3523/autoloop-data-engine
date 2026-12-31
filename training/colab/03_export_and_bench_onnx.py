@@ -11,10 +11,33 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import shutil
 import time
 from pathlib import Path
 from typing import Any
+
+
+def compute_delta_vs_fp32(results: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Anchor ``delta_mAP50_vs_fp32`` strictly to the successful FP32 variant."""
+    fp32_map50: float | None = None
+    for row in results:
+        if row.get("precision") != "FP32" or row.get("status") == "failed":
+            continue
+        val = row.get("golden_test_mAP50")
+        if isinstance(val, (int, float)) and math.isfinite(float(val)):
+            fp32_map50 = float(val)
+            break
+
+    for row in results:
+        if row.get("status") == "failed":
+            continue
+        val = row.get("golden_test_mAP50")
+        if fp32_map50 is None or not isinstance(val, (int, float)) or not math.isfinite(float(val)):
+            row["delta_mAP50_vs_fp32"] = None
+        else:
+            row["delta_mAP50_vs_fp32"] = round(float(val) - fp32_map50, 4)
+    return results
 
 
 def _bench_onnx_file(model_path: Path, imgsz: int, runs: int = 30) -> dict[str, Any]:
@@ -92,7 +115,6 @@ def main() -> None:
     ]
 
     results: list[dict[str, Any]] = []
-    fp32_map50: float | None = None
     for precision, export_kwargs in variants:
         try:
             model = YOLO(str(args.weights))
@@ -104,14 +126,12 @@ def main() -> None:
                 data=str(args.data_yaml), split="test", imgsz=args.imgsz
             )
             map50 = round(float(eval_res.box.map50), 4)
-            if fp32_map50 is None:
-                fp32_map50 = map50
             bench = _bench_onnx_file(target, imgsz=args.imgsz, runs=args.runs)
             results.append(
                 {
                     "precision": precision,
                     "golden_test_mAP50": map50,
-                    "delta_mAP50_vs_fp32": round(map50 - fp32_map50, 4),
+                    "delta_mAP50_vs_fp32": None,
                     **bench,
                 }
             )
@@ -123,6 +143,8 @@ def main() -> None:
                     "error": str(exc),
                 }
             )
+
+    compute_delta_vs_fp32(results)
 
     payload = {"weights": str(args.weights), "imgsz": args.imgsz, "variants": results}
     args.out_json.parent.mkdir(parents=True, exist_ok=True)

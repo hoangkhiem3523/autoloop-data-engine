@@ -57,7 +57,9 @@
 
 | Sequences | Total Tracks | Static / Dynamic | Mean Pos Jitter (Before → After) | Sparse Tracks (`<15 pts`) | Rescued (`>=15 pts`) | Mean Density Gain |
 | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **21 / 21** (`0000`–`0020`) | **840** | **`422` / `418`** (`50.2% / 49.8%`) | **`0.0825 → 0.0075 m`** (`-90.9%`) | `346` | **`207` (`59.83%`)** | **`4.01×`** (`2.57×–6.45×`) |
+| **21 / 21** (`0000`–`0020`) | **840** | **`422` / `418`** (`50.2% / 49.8%`) | **`0.0825 → 0.0075 m`** (`-90.9%` seq-mean) | `346` | **`207` (`59.83%`)** | **`4.01×`** (`2.57×–6.45×`) |
+
+> **Aggregation Note:** Unweighted arithmetic mean across the 21 sequences is `0.0825 → 0.0075 m` (`-90.9%`). Track-weighted mean across all `840` tracks (as displayed in Control Tower View `09`) is `0.0859 → 0.0067 m` (`-92.2%`).
 
 ### Cross-Domain Two-Wheeler Gap Audit (Real Counts)
 
@@ -66,6 +68,19 @@
 | **KITTI Tracking** | Official S3 | `44,009` | **`4.40%`** (`cyclist`) | Downloaded (`21/21`) |
 | **`nuScenes v1.0-mini`** | Official TGZ | `14,688` | **`4.86%`** (`two_wheeler`) | Downloaded (`10` scenes) |
 | **`visaitech/vehicle-mixed-traffic-detection`** | HuggingFace | `1,506` (`293` files) | **`57.04%`** (`2-wheeler`) | Public, ungated, labels audited |
+
+---
+
+## Stage 1.1 — Heavy `YOLO11l @ 1280px` + `Qwen2.5-VL-7B` Critic + Night/Rain (Colab L4)
+
+*(Hardware: Google Colab `L4 (24 GB)`, `Python 3.13.18`, `torch 2.14.1+cu130`, `epochs=35`, `imgsz=1280`, `batch=4`, `patience=10`, `cos_lr=True`, `lr0=0.003`, `seed=42`.)*
+
+| Run | Method | Train Frames | Raw Ultralytics `val` / `test` mAP@50 | Canonical `ADR-007` `golden_test` mAP@50 | Easy / Mod / Hard | Occl / Far / Small | Car / Ped / Cyclist | Status |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `seed10_11l_1280` | Seed `YOLO11l @ 1280px` | `455` (10%) | `0.5076` / `0.6430` | `0.6273` | `0.7401` / `0.5102` / `0.3436` | `0.4512` / `0.2382` / `0.2691` | `0.8143` / `0.6646` / `0.4030` | Done (Drive backed up) |
+| `r2_vlm_nr_11l_1280` | AL-VLM (`Qwen2.5-VL-7B`) + Night/Rain | `1,458` (`911` base + `319` night + `228` rain) | _TBD_ | _TBD_ | _TBD_ | _TBD_ | _TBD_ | Pending Cell 7 resume |
+
+> **Domain Adapt Manifest (`logs/runs/stage1_1/domain_adapt_manifest.json`):** `train_base=911`, `train_night=319`, `train_rain=228`, `train_total=1,458`, `val_untouched=1,729`, `test_untouched=1,725` (`selection_sha256: 9ba65deca7c9...`).
 
 ---
 

@@ -194,7 +194,15 @@ def run_vlm_critic_job(
             seq_id = str(rec["seq_id"])
             frame_id = int(rec["frame_id"])
             img_path = image_root / seq_id / f"{frame_id:06d}.png"
-            img_w, img_h = int(rec.get("img_w", 1242)), int(rec.get("img_h", 375))
+            if "img_w" in rec and "img_h" in rec:
+                img_w, img_h = int(rec["img_w"]), int(rec["img_h"])
+            elif img_path.is_file():
+                from PIL import Image
+
+                with Image.open(img_path) as im:
+                    img_w, img_h = im.size
+            else:
+                img_w, img_h = 1242, 375
             if mock_offline:
                 raw_text = "[]"
             elif backend == "openai-compat":

@@ -891,6 +891,8 @@ def mine(
                 {
                     "seq_id": seq_id,
                     "frame_id": fid,
+                    "img_w": imgsz_cache[seq_id][0],
+                    "img_h": imgsz_cache[seq_id][1],
                     "uncertainty_score": round(u_score, 4),
                     "lidar_anomaly_score": lidar_stats["anomaly_score"],
                     "lidar_details": lidar_stats,
@@ -1177,6 +1179,13 @@ def eda_nuscenes(
 def offboard_4d(
     root_dir: Annotated[Path, typer.Option("--root-dir")] = Path("data/kitti_tracking"),
     sequences: Annotated[str, typer.Option("--sequences")] = "0000,0001,0013",
+    all_sequences: Annotated[
+        bool,
+        typer.Option(
+            "--all-sequences",
+            help="Process all 21 KITTI Tracking sequences from configs/dataset.yaml.",
+        ),
+    ] = False,
     window_radius: Annotated[int, typer.Option("--window-radius", min=1, max=5)] = 2,
     max_tracks: Annotated[int | None, typer.Option("--max-tracks")] = None,
     output_path: Annotated[Path, typer.Option("--output")] = Path(
@@ -1186,7 +1195,14 @@ def offboard_4d(
 ) -> None:
     """Run 4D Offboard RTS smoothing, static/dynamic split, and Track-Local Multi-Sweep audit."""
     cfg, sha_map = load_project_config(config_dir)
-    seq_list = [s.strip() for s in sequences.split(",") if s.strip()]
+    if all_sequences:
+        seq_list = sorted(
+            cfg.dataset.sequence_split.train_pool
+            + cfg.dataset.sequence_split.val
+            + cfg.dataset.sequence_split.golden_test
+        )
+    else:
+        seq_list = [s.strip() for s in sequences.split(",") if s.strip()]
     with RunContext(
         command="offboard-4d",
         config_sha256=sha_map,
@@ -1565,6 +1581,13 @@ def export_kitti3d(
     with_sensors: Annotated[
         bool, typer.Option("--with-sensors", help="Also link/copy velodyne, calib, and image_2.")
     ] = False,
+    export_full_pool: Annotated[
+        bool,
+        typer.Option(
+            "--export-full-pool",
+            help="Also emit ImageSets/train_pool.txt covering 100% of train_pool for 3D mining.",
+        ),
+    ] = False,
     seed: Annotated[int, typer.Option("--seed")] = 42,
     config_dir: Annotated[Path, typer.Option("--config-dir")] = Path("configs"),
 ) -> None:
@@ -1583,6 +1606,7 @@ def export_kitti3d(
             "root_dir": str(ds_root),
             "pool_fraction": pool_fraction,
             "with_sensors": with_sensors,
+            "export_full_pool": export_full_pool,
         },
     ) as run:
         manifest = export_kitti3d_dataset(
@@ -1593,6 +1617,7 @@ def export_kitti3d(
             min_stride=cfg.active_learning.temporal_min_stride_frames,
             seed=seed,
             labels_only=not with_sensors,
+            export_full_pool=export_full_pool,
         )
         run.record_output("export_manifest_3d", str(output_dir / "export_manifest_3d.json"))
         run.record_metric("splits", manifest["splits"])
@@ -1683,6 +1708,8 @@ def mine_3d(
 
         calib_cache: dict[str, object] = {}
         size_cache: dict[str, tuple[int, int]] = {}
+        ignore_cache: dict[str, dict[int, list[Box2D]]] = {}
+        ignore_classes = set(cfg.dataset.ignore_classes)
         records: list[dict[str, object]] = []
         for seq_id, fid in pool_keys:
             calib_path = ds_root / "training" / "calib" / f"{seq_id}.txt"
@@ -1693,6 +1720,22 @@ def mine_3d(
                 size_cache[seq_id] = resolve_sequence_image_size(
                     ds_root, seq_id, cfg.dataset.image_size
                 )
+                seq_ign: dict[int, list[Box2D]] = {}
+                lbl_path = ds_root / "training" / "label_02" / f"{seq_id}.txt"
+                if lbl_path.is_file():
+                    for line in lbl_path.read_text(encoding="utf-8").splitlines():
+                        parts = line.strip().split()
+                        if len(parts) < 10 or parts[2] not in ignore_classes:
+                            continue
+                        b = Box2D(
+                            x1=float(parts[6]),
+                            y1=float(parts[7]),
+                            x2=float(parts[8]),
+                            y2=float(parts[9]),
+                        )
+                        if b.is_valid:
+                            seq_ign.setdefault(int(parts[0]), []).append(b)
+                ignore_cache[seq_id] = seq_ign
             velo_path = ds_root / "training" / "velodyne" / seq_id / f"{fid:06d}.bin"
             pts_velo = load_velodyne_bin(velo_path) if velo_path.is_file() else None
             records.append(
@@ -1704,6 +1747,7 @@ def mine_3d(
                     calib=calib_cache[seq_id],  # type: ignore[arg-type]
                     image_size=size_cache[seq_id],
                     pts_velo=pts_velo,
+                    ignore_boxes=ignore_cache[seq_id].get(fid),
                 )
             )
 

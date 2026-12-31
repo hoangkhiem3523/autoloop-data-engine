@@ -868,9 +868,9 @@ uv run autoloop eda</code>
               <div class="spec-title"><span class="spec-num">STEP 03</span><span>Two-Stage Active Learning Mining &amp; Gated VLM Critic</span></div>
               <button class="btn" data-copy="cmd-mine">Copy</button>
             </div>
-            <code class="cmd" id="cmd-mine">uv run autoloop mine --predictions-json preds.json --output-dir logs/runs
+            <code class="cmd" id="cmd-mine">uv run autoloop mine --stage1-inputs preds.json --output logs/runs/mining_queue.json --gate-out logs/runs/stage1_gate.json
 # Optional Colab Qwen2.5-VL critic (runs ONLY on top 30% gated frames):
-python training/colab/02_run_vlm_critic.py --stage1-gate stage1_gate.json --image-root /content/kitti_tracking/training/image_02 --output-jsonl vlm_critic_outputs.jsonl --model Qwen/Qwen2.5-VL-3B-Instruct</code>
+python training/colab/02_run_vlm_critic.py --stage1-gate stage1_gate.json --image-root /content/kitti_tracking/training/image_02 --label-root /content/kitti_tracking/training/label_02 --output-jsonl vlm_critic_outputs.jsonl --model Qwen/Qwen2.5-VL-3B-Instruct</code>
             <div class="spec-note">Local Stage-1 gate filters 70% easy frames at 0 CU; append-safe JSONL resumes automatically if Colab disconnects.</div>
           </div>
 
@@ -900,7 +900,7 @@ uv run autoloop eval-nuscenes-ood --weights logs/runs/stage1_exp/r2_al/weights/b
               <button class="btn" data-copy="cmd-decide">Copy</button>
             </div>
             <code class="cmd" id="cmd-decide">uv run autoloop offboard-4d --all-sequences --window-radius 2 --output logs/runs/offboard_4d_full21.json
-uv run autoloop decide --mode release --candidate-report logs/runs/eval_r2_al_test.json --baseline-report logs/runs/eval_seed10_test.json --onnx-report logs/runs/onnx_bench_fp32.json</code>
+uv run autoloop decide --mode release --candidate-report logs/runs/eval_r2_al_test.json --baseline-report logs/runs/eval_seed10_test.json --onnx-bench logs/runs/onnx_bench_fp32.json</code>
             <div class="spec-note">OxTS ENU RTS smoothing + Track-Local Multi-Sweep rescue followed by fail-closed PROMOTE / HOLD_FOR_REVIEW / ROLLBACK verification.</div>
           </div>
         </div>
@@ -1834,6 +1834,14 @@ function renderEval(data) {
   } else {
     const variants = ob.variants || [ob];
     obBody.innerHTML = variants.map(v => {
+      if (v.status === "failed") {
+        const errFull = String(v.error || "Export/benchmark failed");
+        const errShort = errFull.length > 90 ? errFull.slice(0, 87) + "..." : errFull;
+        return `<tr>
+        <td class="mono">${esc(v.precision || v.model_path || "onnx")}</td>
+        <td colspan="8" class="mono"><span class="tag tag-err">FAILED</span> <span title="${esc(errFull)}" style="margin-left:6px; color:var(--ink-2);">${esc(errShort)}</span></td>
+      </tr>`;
+      }
       const dm = v.delta_mAP50_vs_fp32;
       const dmTxt = dm == null ? "—" : (dm >= 0 ? "+" : "") + Number(dm).toFixed(4);
       return `<tr>
@@ -1898,13 +1906,18 @@ function renderStage1Chart(alRuns) {
 function renderStage1Eval(data) {
   const s1 = data.stage1_summary || {};
   const alRuns = s1.al_runs || [];
+  const s11Runs = s1.stage1_1_runs || [];
   renderStage1Chart(alRuns);
 
   const alBody = document.getElementById("eval-al-tbody");
-  if (!alRuns.length) {
+  const allAlRows = [
+    ...alRuns.map(r => ({ ...r, _isS11: false })),
+    ...s11Runs.map(r => ({ ...r, _isS11: true })),
+  ];
+  if (!allAlRows.length) {
     alBody.innerHTML = `<tr><td colspan="10" class="empty-state">No Stage 1 AL run artifacts found under logs/runs/.</td></tr>`;
   } else {
-    alBody.innerHTML = alRuns.map(r => {
+    alBody.innerHTML = allAlRows.map(r => {
       let gateHtml = `<span class="tag">BASELINE</span>`;
       if (r.release_verdict) {
         const vCls = r.release_verdict === "PROMOTE" ? "tag-ok" : (r.release_verdict === "ROLLBACK" ? "tag-err" : "tag-warn");
@@ -1918,8 +1931,11 @@ function renderStage1Eval(data) {
         gateHtml = `<span class="tag tag-err">FAIL${esc(dTxt)}</span>`;
       }
       const isChamp = r.run_id === "r2_al";
+      const badgeHtml = isChamp
+        ? ` <span class="tag tag-ok">CHAMP</span>`
+        : (r._isS11 ? ` <span class="tag">S1.1 1280</span>` : "");
       return `<tr>
-        <td class="mono"><strong>${esc(r.run_id)}</strong>${isChamp ? ` <span class="tag tag-ok">CHAMP</span>` : ""}</td>
+        <td class="mono"><strong>${esc(r.run_id)}</strong>${badgeHtml}</td>
         <td>${esc(r.label)}</td>
         <td class="num">${esc(r.pool_pct)}%</td>
         <td class="num">${fmtDec(r.val_mAP50, 4)}</td>
@@ -1933,7 +1949,7 @@ function renderStage1Eval(data) {
     }).join("");
   }
 
-  const oodRuns = s1.nuscenes_ood || [];
+  const oodRuns = [...(s1.nuscenes_ood || []), ...(s1.stage1_1_ood || [])];
   const oodBody = document.getElementById("eval-ood-tbody");
   if (!oodRuns.length) {
     oodBody.innerHTML = `<tr><td colspan="7" class="empty-state">No nuScenes OOD reports found. Run <code>uv run autoloop eval-nuscenes-ood</code>.</td></tr>`;
@@ -1981,7 +1997,7 @@ function renderDomain(data) {
       <div class="tele-cell"><div class="tele-label">Sequences</div><div class="tele-val">${fmtNum(off.sequences_count)}</div><div class="tele-sub">KITTI Tracking</div></div>
       <div class="tele-cell"><div class="tele-label">Total Tracks</div><div class="tele-val">${fmtNum(off.total_tracks)}</div><div class="tele-sub">Unique track IDs</div></div>
       <div class="tele-cell"><div class="tele-label">Static / Dynamic</div><div class="tele-val">${fmtNum(off.static_tracks)} / ${fmtNum(off.dynamic_tracks)}</div><div class="tele-sub">Motion separation</div></div>
-      <div class="tele-cell"><div class="tele-label">Pos Jitter (m)</div><div class="tele-val">${fmtDec(off.mean_pos_jitter_before_m, 4)}→${fmtDec(off.mean_pos_jitter_after_m, 4)}</div><div class="tele-sub">Weighted mean (${esc(jitterPct)})</div></div>
+      <div class="tele-cell"><div class="tele-label">Pos Jitter (m)</div><div class="tele-val">${fmtDec(off.mean_pos_jitter_before_m, 4)}→${fmtDec(off.mean_pos_jitter_after_m, 4)}</div><div class="tele-sub">Track-weighted (${esc(jitterPct)})${off.unweighted_pos_jitter_before_m != null && off.unweighted_pos_jitter_after_m != null ? ` · seq-mean ${fmtDec(off.unweighted_pos_jitter_before_m, 4)}→${fmtDec(off.unweighted_pos_jitter_after_m, 4)}` : ""}</div></div>
       <div class="tele-cell"><div class="tele-label">Sparse Rescued</div><div class="tele-val accent">${fmtDec(off.rescue_rate_pct, 1)}%</div><div class="tele-sub">${fmtNum(off.rescued_tracks)} / ${fmtNum(off.sparse_tracks)} tracks</div></div>
       <div class="tele-cell"><div class="tele-label">Density Gain</div><div class="tele-val">${fmtDec(off.mean_density_gain_ratio, 2)}×</div><div class="tele-sub">Mean per-seq ratio</div></div>
     `;

@@ -177,10 +177,9 @@ def test_build_night_rain_dataset_supports_golden_test_layout(tmp_path: Path) ->
 
 
 def test_colab_notebooks_are_valid_nbformat4() -> None:
-    for nb_path in [
-        Path("notebooks/01_colab_stage1_1_heavy_vlm_and_night_rain.ipynb"),
-        Path("notebooks/02_colab_stage2_pointpillars_3d.ipynb"),
-    ]:
+    nb01_path = Path("notebooks/01_colab_stage1_1_heavy_vlm_and_night_rain.ipynb")
+    nb02_path = Path("notebooks/02_colab_stage2_pointpillars_3d.ipynb")
+    for nb_path in [nb01_path, nb02_path]:
         assert nb_path.is_file(), f"Missing notebook: {nb_path}"
         raw = nb_path.read_text(encoding="utf-8")
         assert "sk-" not in raw and "AIza" not in raw
@@ -190,6 +189,144 @@ def test_colab_notebooks_are_valid_nbformat4() -> None:
         for cell in nb["cells"]:
             assert cell["cell_type"] in ("markdown", "code")
             assert cell["source"] and "".join(cell["source"]).strip()
+
+    nb01_raw = nb01_path.read_text(encoding="utf-8")
+    assert "preds_seed10_pool.json" in nb01_raw
+    assert "--imgsz 1280" in nb01_raw
+    assert "03_export_and_bench_onnx.py" in nb01_raw
+    nb01_cells = json.loads(nb01_raw)["cells"]
+    cell7_src = "".join(nb01_cells[-1]["source"])
+    assert "--imgsz 1280" in cell7_src
+    assert "--imgsz 640" not in cell7_src
+
+    nb02_cells = json.loads(nb02_path.read_text(encoding="utf-8"))["cells"]
+    nb02_all = "\n".join("".join(c["source"]) for c in nb02_cells)
+    assert "--export-full-pool" in nb02_all
+    assert "TORCH_CUDA_ARCH_LIST" in nb02_all
+    assert "--openpcdet-root /content/OpenPCDet" in nb02_all
+    cell5_src = "".join(nb02_cells[-1]["source"])
+    assert "split_filter='val'" in cell5_src
+    assert "split_filter='test'" in cell5_src
+    assert "predictions_3d_seed10_pool.json" in cell5_src
+    assert "val/default/result.pkl" not in cell5_src
+
+
+def test_vlm_runner_image_size_fallback_and_mine_emits_dims(tmp_path: Path) -> None:
+    import importlib.util
+
+    from typer.testing import CliRunner
+
+    from autoloop.cli import app
+
+    script_path = Path("training/colab/02_run_vlm_critic.py")
+    spec = importlib.util.spec_from_file_location("run_vlm", script_path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    # Create gate without img_w/img_h and verify PIL fallback reads real image dims
+    img_dir = tmp_path / "images" / "0000"
+    img_dir.mkdir(parents=True)
+    Image.new("RGB", (320, 180)).save(img_dir / "000000.png")
+    gate_path = tmp_path / "gate.json"
+    gate_path.write_text(
+        json.dumps(
+            {
+                "records": [
+                    {
+                        "seq_id": "0000",
+                        "frame_id": 0,
+                        "gated_for_vlm": True,
+                        "student_dets": [],
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    out_jsonl = tmp_path / "vlm_out.jsonl"
+    stats = mod.run_vlm_critic_job(
+        stage1_gate_path=gate_path,
+        image_root=tmp_path / "images",
+        output_jsonl=out_jsonl,
+        mock_offline=True,
+    )
+    assert stats["processed"] == 1
+    assert out_jsonl.is_file()
+
+    # Verify `autoloop mine` emits img_w / img_h in stage1_gate.json
+    syn_root = tmp_path / "syn"
+    create_synthetic_kitti_tracking(syn_root, num_frames=2, inject_defects=False)
+    s1_in = tmp_path / "stage1_inputs.json"
+    s1_in.write_text(
+        json.dumps(
+            [
+                {
+                    "seq_id": "0000",
+                    "frame_id": 0,
+                    "student_dets": [
+                        {
+                            "canonical_class": "car",
+                            "score": 0.9,
+                            "box2d": [10.0, 10.0, 40.0, 25.0],
+                        }
+                    ],
+                }
+            ]
+        ),
+        encoding="utf-8",
+    )
+    gate_out = tmp_path / "mined_gate.json"
+    queue_out = tmp_path / "mined_queue.json"
+    runner = CliRunner()
+    res = runner.invoke(
+        app,
+        [
+            "mine",
+            "--stage1-inputs",
+            str(s1_in),
+            "--root-dir",
+            str(syn_root),
+            "--target-k",
+            "1",
+            "--gate-out",
+            str(gate_out),
+            "--output",
+            str(queue_out),
+        ],
+    )
+    assert res.exit_code == 0, res.stdout
+    mined_gate = json.loads(gate_out.read_text(encoding="utf-8"))
+    rec0 = mined_gate["records"][0]
+    assert rec0["img_w"] == 64
+    assert rec0["img_h"] == 32
+
+
+def test_onnx_bench_delta_never_anchors_to_fp16_when_fp32_failed() -> None:
+    import importlib.util
+
+    script_path = Path("training/colab/03_export_and_bench_onnx.py")
+    spec = importlib.util.spec_from_file_location("onnx_bench_s", script_path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    rows = [
+        {"precision": "FP32", "status": "failed", "error": "oom"},
+        {"precision": "FP16", "golden_test_mAP50": 0.6500},
+        {"precision": "INT8", "golden_test_mAP50": 0.6400},
+    ]
+    out = mod.compute_delta_vs_fp32(rows)
+    assert out[1]["delta_mAP50_vs_fp32"] is None
+    assert out[2]["delta_mAP50_vs_fp32"] is None
+
+    rows_ok = [
+        {"precision": "FP32", "golden_test_mAP50": 0.6600},
+        {"precision": "FP16", "golden_test_mAP50": 0.6550},
+    ]
+    out_ok = mod.compute_delta_vs_fp32(rows_ok)
+    assert out_ok[0]["delta_mAP50_vs_fp32"] == pytest.approx(0.0)
+    assert out_ok[1]["delta_mAP50_vs_fp32"] == pytest.approx(-0.005)
 
 
 def test_adr013_qwen25_pixel_mode_and_lossless_jsonl_recovery(tmp_path: Path) -> None:

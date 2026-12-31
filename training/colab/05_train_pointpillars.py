@@ -13,10 +13,39 @@ from __future__ import annotations
 
 import argparse
 import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
 from typing import Any
+
+
+def sync_openpcdet_artifacts(
+    openpcdet_root: Path,
+    cfg_file: Path,
+    output_dir: Path,
+) -> dict[str, int]:
+    """Copy OpenPCDet checkpoints, eval result.pkl files, and logs into persistent output_dir."""
+    src_dir = openpcdet_root / "output" / cfg_file.parent.name / cfg_file.stem / output_dir.name
+    counts = {"ckpt_files": 0, "eval_files": 0, "log_files": 0}
+    if not src_dir.is_dir():
+        return counts
+
+    output_dir.mkdir(parents=True, exist_ok=True)
+    for pattern, bucket in [
+        ("ckpt/*.pth", "ckpt_files"),
+        ("eval/**/result.pkl", "eval_files"),
+        ("*.log", "log_files"),
+    ]:
+        for src in src_dir.glob(pattern):
+            if not src.is_file():
+                continue
+            rel = src.relative_to(src_dir)
+            dst = output_dir / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst)
+            counts[bucket] += 1
+    return counts
 
 
 def build_training_command(
@@ -26,9 +55,10 @@ def build_training_command(
     batch_size: int,
     output_dir: Path,
     seed: int,
+    ckpt: Path | None = None,
 ) -> list[str]:
     if backend == "openpcdet":
-        return [
+        cmd = [
             sys.executable,
             "tools/train.py",
             "--cfg_file",
@@ -41,6 +71,9 @@ def build_training_command(
             "--extra_tag",
             output_dir.name,
         ]
+        if ckpt is not None:
+            cmd.extend(["--ckpt", str(ckpt)])
+        return cmd
     if backend == "mmdet3d":
         return [
             sys.executable,
@@ -65,6 +98,8 @@ def main() -> None:
     parser.add_argument("--batch-size", type=int, default=4)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--output-dir", type=Path, default=Path("runs/pointpillars_seed10"))
+    parser.add_argument("--openpcdet-root", type=Path, default=Path("."))
+    parser.add_argument("--ckpt", type=Path, default=None)
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
 
@@ -75,6 +110,7 @@ def main() -> None:
         batch_size=args.batch_size,
         output_dir=args.output_dir,
         seed=args.seed,
+        ckpt=args.ckpt,
     )
     args.output_dir.mkdir(parents=True, exist_ok=True)
     meta: dict[str, Any] = {
@@ -84,6 +120,8 @@ def main() -> None:
         "epochs": args.epochs,
         "batch_size": args.batch_size,
         "seed": args.seed,
+        "openpcdet_root": str(args.openpcdet_root),
+        "ckpt": str(args.ckpt) if args.ckpt else None,
         "command": cmd,
         "dry_run": args.dry_run,
     }
@@ -93,9 +131,21 @@ def main() -> None:
         print(json.dumps(meta, indent=2))
         return
 
-    res = subprocess.run(cmd, check=False)
-    if res.returncode != 0:
-        raise SystemExit(res.returncode)
+    returncode = 1
+    try:
+        res = subprocess.run(cmd, check=False)
+        returncode = res.returncode
+    finally:
+        if args.backend == "openpcdet":
+            sync_counts = sync_openpcdet_artifacts(
+                args.openpcdet_root, args.cfg_file, args.output_dir
+            )
+            (args.output_dir / "sync_summary.json").write_text(
+                json.dumps(sync_counts, indent=2), encoding="utf-8"
+            )
+            print("Synced OpenPCDet artifacts:", json.dumps(sync_counts), flush=True)
+    if returncode != 0:
+        raise SystemExit(returncode)
 
     print("\nReady-to-paste EXPERIMENTS.md Stage 2 row:")
     print(

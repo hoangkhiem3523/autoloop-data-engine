@@ -186,6 +186,8 @@ def _load_stage1_summary(runs_dir: Path) -> dict[str, Any]:
             jitter_before_n = 0
             jitter_after_w = 0.0
             jitter_after_n = 0
+            jitter_before_u: list[float] = []
+            jitter_after_u: list[float] = []
             density_vals: list[float] = []
             seq_rows: list[dict[str, Any]] = []
 
@@ -207,12 +209,16 @@ def _load_stage1_summary(runs_dir: Path) -> dict[str, Any]:
                 dynamic_tracks += dy
                 sparse_tracks += sp
                 rescued_tracks += rs
-                if isinstance(jb, (int, float)) and tr > 0:
-                    jitter_before_w += float(jb) * tr
-                    jitter_before_n += tr
-                if isinstance(ja, (int, float)) and tr > 0:
-                    jitter_after_w += float(ja) * tr
-                    jitter_after_n += tr
+                if isinstance(jb, (int, float)):
+                    jitter_before_u.append(float(jb))
+                    if tr > 0:
+                        jitter_before_w += float(jb) * tr
+                        jitter_before_n += tr
+                if isinstance(ja, (int, float)):
+                    jitter_after_u.append(float(ja))
+                    if tr > 0:
+                        jitter_after_w += float(ja) * tr
+                        jitter_after_n += tr
                 if isinstance(dg, (int, float)):
                     density_vals.append(float(dg))
 
@@ -248,6 +254,16 @@ def _load_stage1_summary(runs_dir: Path) -> dict[str, Any]:
                 "mean_pos_jitter_after_m": (
                     round(jitter_after_w / jitter_after_n, 4) if jitter_after_n > 0 else None
                 ),
+                "unweighted_pos_jitter_before_m": (
+                    round(sum(jitter_before_u) / len(jitter_before_u), 4)
+                    if jitter_before_u
+                    else None
+                ),
+                "unweighted_pos_jitter_after_m": (
+                    round(sum(jitter_after_u) / len(jitter_after_u), 4)
+                    if jitter_after_u
+                    else None
+                ),
                 "mean_density_gain_ratio": (
                     round(sum(density_vals) / len(density_vals), 2) if density_vals else None
                 ),
@@ -268,9 +284,79 @@ def _load_stage1_summary(runs_dir: Path) -> dict[str, Any]:
         else None
     )
 
+    s11_dir = runs_dir / "stage1_1"
+    stage1_1_runs: list[dict[str, Any]] = []
+    stage1_1_specs = (
+        ("seed10_11l", "Stage 1.1 Seed YOLO11l 1280px", "seed", 10, "eval_seed10_11l_test.json"),
+        (
+            "r2_vlm_nr_11l",
+            "Stage 1.1 AL-VLM + Night/Rain YOLO11l",
+            "al",
+            20,
+            "eval_r2_vlm_nr_test.json",
+        ),
+    )
+    for run_id, label, method, pool_pct, test_name in stage1_1_specs:
+        test = _safe_read_json(s11_dir / test_name)
+        if test is None:
+            continue
+        gate = _nested_get(test, "regression_gate")
+        gate_passed = gate.get("passed") if isinstance(gate, dict) else None
+        easy_delta = _nested_get(gate, "deltas", "easy") if isinstance(gate, dict) else None
+        metrics_raw = _safe_read_json(s11_dir / f"{run_id}_1280_metrics.json")
+        stage1_1_runs.append(
+            {
+                "run_id": run_id,
+                "label": label,
+                "method": method,
+                "pool_pct": pool_pct,
+                "val_mAP50": _nested_get(metrics_raw, "val", "mAP50"),
+                "test_mAP50": _nested_get(test, "overall", "mAP50"),
+                "test_easy": _nested_get(test, "slices", "easy", "mAP50"),
+                "test_hard": _nested_get(test, "slices", "hard", "mAP50"),
+                "test_occluded": _nested_get(test, "slices", "occluded", "mAP50"),
+                "test_far": _nested_get(test, "slices", "far", "mAP50"),
+                "test_small": _nested_get(test, "slices", "small", "mAP50"),
+                "test_cyclist": _nested_get(test, "overall", "per_class", "cyclist", "ap50"),
+                "gate_passed": gate_passed,
+                "easy_delta": easy_delta,
+                "release_verdict": None,
+            }
+        )
+
+    stage1_1_ood: list[dict[str, Any]] = []
+    s11_ood = _safe_read_json(s11_dir / "nuscenes_ood_r2_vlm_nr_11l.json")
+    if s11_ood is not None:
+        stage1_1_ood.append(
+            {
+                "model_id": "r2_vlm_nr_11l",
+                "overall_mAP50": _nested_get(s11_ood, "overall", "mAP50"),
+                "overall_gt": _nested_get(s11_ood, "overall", "gt_count"),
+                "overall_frames": _nested_get(s11_ood, "overall", "frames"),
+                "day_mAP50": _nested_get(s11_ood, "by_condition", "day", "mAP50"),
+                "day_frames": _nested_get(s11_ood, "by_condition", "day", "frames"),
+                "night_mAP50": _nested_get(s11_ood, "by_condition", "night", "mAP50"),
+                "night_frames": _nested_get(s11_ood, "by_condition", "night", "frames"),
+                "night_after_rain_mAP50": _nested_get(
+                    s11_ood, "by_condition", "night_after_rain", "mAP50"
+                ),
+                "night_after_rain_frames": _nested_get(
+                    s11_ood, "by_condition", "night_after_rain", "frames"
+                ),
+                "night_vs_day_delta": _nested_get(
+                    s11_ood, "domain_shift", "night_vs_day", "macro_delta_mAP50"
+                ),
+                "rain_vs_day_delta": _nested_get(
+                    s11_ood, "domain_shift", "night_after_rain_vs_day", "macro_delta_mAP50"
+                ),
+            }
+        )
+
     return {
         "al_runs": al_runs,
+        "stage1_1_runs": stage1_1_runs,
         "nuscenes_ood": nuscenes_ood,
+        "stage1_1_ood": stage1_1_ood,
         "nuscenes_eda": nuscenes_eda,
         "offboard_4d": offboard_4d,
         "sea_audit": sea_audit,

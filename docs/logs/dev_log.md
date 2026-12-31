@@ -90,6 +90,21 @@
 
 ---
 
+## Stage 1.1 Live L4 Run & 12-Item Full-Repo Audit · 2027-01-01 (`ADR-013`, `68defa1`)
+- **Stage 1.1 Colab L4 Seed Baseline (`logs/runs/stage1_1/`):** Verified `seed10_11l_1280` (`YOLO11l @ 1280px`, `epochs=35`, `batch=4`, `Python 3.13.18`, `torch 2.14.1+cu130`): raw Ultralytics `val=0.5076`, `golden_test=0.6430`; canonical `ADR-007` `golden_test`: `overall=0.6273`, `easy=0.7401`, `moderate=0.5102`, `hard=0.3436`, `occluded=0.4512`, `far=0.2382`, `small=0.2691`, `car=0.8143`, `pedestrian=0.6646`, `cyclist=0.4030`.
+- **Night/Rain Domain Adapt Manifest:** `train_base=911`, `train_night=319`, `train_rain=228`, `train_total=1,458`, `val_untouched=1,729`, `test_untouched=1,725`. Cell 7 (`r2_vlm_nr_11l_1280`) pending resume on Drive.
+- **12-Item Audit Fixes:**
+  - `kitti3d_export.py`: KITTI Object colon-delimited `calib` conversion, `testing/` mirror for `test` split, and `--export-full-pool` (`ImageSets/train_pool.txt`).
+  - `pointpillars.py` & Notebook 02: Added `convert_openpcdet_pkl_to_autoloop_json`, fixed 3-way `val`/`test`/`train_pool` split collision, added dynamic CUDA 12.x/13.0 `spconv` + `TORCH_CUDA_ARCH_LIST` setup.
+  - `05_train_pointpillars.py`: Added `sync_openpcdet_artifacts()` copying `ckpt/*.pth`, `eval/**/result.pkl`, and logs to `--output-dir` in `finally`.
+  - `eval_3d.py` & `critic_3d.py`: Added `ADR-007`/`ADR-011` `Person` & `DontCare` ignore masking and wired `label_02` ignore loading in `cli.py:mine-3d`.
+  - `cli.py` & `02_run_vlm_critic.py`: Added `img_w`/`img_h` in `stage1_gate.json` (with `PIL.Image` fallback) and `--all-sequences` flag on `offboard-4d`.
+  - `03_export_and_bench_onnx.py` & Notebook 01: Anchored `delta_mAP50_vs_fp32` strictly to `FP32`, backed up `preds_seed10_pool.json` & `stage1_gate_r2.json` in Cell 4, and aligned Cell 7 ONNX bench to `--imgsz 1280`.
+  - Control Tower UI (`server.py`, `dashboard.html`): Fixed Playbook `STEP 03` / `STEP 06` flags, added ONNX `FAILED` badge, surfaced optional `stage1_1` runs/OOD, and reported both track-weighted & unweighted 4D jitter.
+  - Cross-OS Hygiene: `.gitignore` updated to `.venv*/`, docs synced (`README.md`, `EXPERIMENTS.md`, `CHANGELOG.md`).
+
+---
+
 ## Session Log Template
 
 ### YYYY-MM-DD · Week X Day Y

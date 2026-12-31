@@ -8,7 +8,7 @@ import numpy as np
 
 from autoloop.config import ActiveLearningConfig, DatasetConfig, compute_dict_sha256
 from autoloop.core.geometry import points_in_box3d_velo, project_box3d_to_2d
-from autoloop.core.schemas import Box3D, Calibration
+from autoloop.core.schemas import Box2D, Box3D, Calibration
 from autoloop.core.splits import validate_sequence_split
 from autoloop.models.base import Detection2D, Detection3D
 
@@ -41,6 +41,8 @@ def compute_3d_2d_cross_modal_critic(
     iou_threshold: float = 0.40,
     min_2d_conf: float = 0.40,
     min_lidar_pts: int = 3,
+    ignore_boxes: list[Box2D] | None = None,
+    ignore_ioa_threshold: float = 0.50,
 ) -> dict[str, Any]:
     """Compare 3D detector outputs projected onto cam2 against 2D detections + LiDAR density."""
     # Filter high-confidence 2D detections for missed-3D checks
@@ -83,10 +85,26 @@ def compute_3d_2d_cross_modal_critic(
         else:
             class_conflicts += 1
 
-    ghost_3d_count = len(proj_3d) - len(matched_3d)
-    missed_3d_count = sum(
-        1 for i2, d2 in enumerate(dets_2d) if i2 not in matched_2d and d2.score >= min_2d_conf
-    )
+    ign = ignore_boxes or []
+    ghost_3d_count = 0
+    ghost_3d_ignored_in_dontcare = 0
+    for p_pos, (_, _, box3_2d) in enumerate(proj_3d):
+        if p_pos in matched_3d:
+            continue
+        if ign and any(box3_2d.ioa(ib) >= ignore_ioa_threshold for ib in ign):
+            ghost_3d_ignored_in_dontcare += 1
+        else:
+            ghost_3d_count += 1
+
+    missed_3d_count = 0
+    missed_3d_ignored_in_dontcare = 0
+    for i2, d2 in enumerate(dets_2d):
+        if i2 in matched_2d or d2.score < min_2d_conf:
+            continue
+        if ign and any(d2.box2d.ioa(ib) >= ignore_ioa_threshold for ib in ign):
+            missed_3d_ignored_in_dontcare += 1
+        else:
+            missed_3d_count += 1
 
     # Weighted cross-modal disagreement score bounded to [0.0, 1.0]
     raw_penalty = (
@@ -96,7 +114,9 @@ def compute_3d_2d_cross_modal_critic(
         + 0.25 * empty_3d_box_count
         + 0.20 * dim_outlier_count
     )
-    denom = max(1.0, float(max(len(dets_2d), len(proj_3d))))
+    eff_2d = len(dets_2d) - missed_3d_ignored_in_dontcare
+    eff_3d = len(proj_3d) - ghost_3d_ignored_in_dontcare
+    denom = max(1.0, float(max(eff_2d, eff_3d)))
     cross_modal_score = round(min(1.0, raw_penalty / denom), 4)
 
     reasons: list[str] = []
@@ -118,7 +138,9 @@ def compute_3d_2d_cross_modal_critic(
         "matched_same_class": matched_same_class,
         "class_conflicts": class_conflicts,
         "ghost_3d_count": ghost_3d_count,
+        "ghost_3d_ignored_in_dontcare": ghost_3d_ignored_in_dontcare,
         "missed_3d_count": missed_3d_count,
+        "missed_3d_ignored_in_dontcare": missed_3d_ignored_in_dontcare,
         "empty_3d_box_count": empty_3d_box_count,
         "dimension_outlier_count": dim_outlier_count,
         "cross_modal_score": cross_modal_score,

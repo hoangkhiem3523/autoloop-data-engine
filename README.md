@@ -33,6 +33,9 @@ flowchart LR
 ```bash
 # 1. Install core + dev dependencies with uv
 uv sync --extra dev
+# Dual-boot Windows/Ubuntu on shared NTFS? Isolate OS venvs to avoid wiping CUDA packages:
+#   Windows PowerShell: $env:UV_PROJECT_ENVIRONMENT=".venv-win"; uv sync --extra dev
+#   Ubuntu bash:        export UV_PROJECT_ENVIRONMENT=.venv-linux && uv sync --extra dev
 
 # 2. Check version & environment, configs, SHA-256 fingerprints, GPU & dataset status
 uv run autoloop version
@@ -103,7 +106,7 @@ All numbers are tracked exclusively in [`EXPERIMENTS.md`](EXPERIMENTS.md). No si
 | **Stage 1 (`v0.2.0`)** | Done (`0 CU` local RTX 3050) | `EXPERIMENTS.md` (`r2_al` `0.6479`, ONNX FP32 `50.77 ms`, `nuScenes` Night `0.0040`, 21-seq 4D `59.83%`) |
 | **Stage 1.1 (`ADR-011`)** | Code / Tests / Notebook Ready *(Colab L4 Pending)* | `docs/qc_guideline.md`, `domain_adapt.py`, `vlm_critic.py`, `01_colab_stage1_1_*.ipynb` |
 | **Stage 2 (`ADR-012`)** | Code / Tests / Notebook Ready *(Colab L4 Pending)* | `eval_3d.py`, `critic_3d.py`, `kitti3d_export.py`, `pointpillars.py`, `02_colab_stage2_*.ipynb` |
-| **Decisions & Tests** | `ADR-001`–`ADR-012` · `91` pytest passing | `DECISIONS.md`, `docs/logs/dev_log.md`, `.github/workflows/ci.yml` |
+| **Decisions & Tests** | `ADR-001`–`ADR-013` · `101` pytest passing | `DECISIONS.md`, `docs/logs/dev_log.md`, `.github/workflows/ci.yml` |
 
 ### Stage 1 `v0.2.0` Highlights
 - **Active Learning Gain (`0 CU`, local RTX 3050):** `r2_al` (20% pool, 911 frames) leads `golden_test` at **`0.6479` mAP@50**, outperforming Random R2 on `easy` (`+0.0176`), `small` (`+0.0200`), `far` (`+0.0061`), and scarce `cyclist` (`+0.0243`). Round 3 regressions were caught automatically by the Decision Engine (`ROLLBACK` on `r3_al`).
@@ -154,11 +157,11 @@ autoloop-data-engine/
 │   └── models/                   # base.py, pointpillars.py (lazy OpenPCDet / MMDet3D adapters)
 ├── .agents/skills/autoloop-decider/  # Persistent workspace decision skill & charter
 ├── AGENTS.md                     # Repository-level governance rules
-├── tests/                        # Pytest suite (91 tests across geometry, splits, QC, mining, review, eval, 3D, 4D, nuScenes/SEA, decision agent, red-team)
+├── tests/                        # Pytest suite (101 tests across geometry, splits, QC, mining, review, eval, 3D, 4D, nuScenes/SEA, decision agent, red-team)
 ├── training/colab/               # Scripts 00-05 (env smoke, YOLO11, VLM critic, ONNX, PointPillars smoke & train)
 ├── CHANGELOG.md                  # Keep a Changelog 1.1.0 release history
 ├── CONTRIBUTING.md               # Branching, Conventional Commits, PR & release checklist
-├── DECISIONS.md                  # Architecture Decision Records (ADR-001 -> ADR-012)
+├── DECISIONS.md                  # Architecture Decision Records (ADR-001 -> ADR-013)
 ├── DESIGN.md                     # Industrial Technical Light UI spec & anti-slop ban list
 ├── EXPERIMENTS.md                # Single Source of Truth experiment log
 ├── LICENSE                       # MIT License

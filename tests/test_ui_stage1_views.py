@@ -249,3 +249,70 @@ def test_dashboard_html_design_hygiene() -> None:
     # DESIGN.md anti-slop ban list tokens
     assert "backdrop-filter" not in html.lower()
     assert "#0b1019" not in html.lower()
+    # Playbook CLI flag correctness & ONNX FAILED badge
+    assert "--stage1-inputs" in html
+    assert "--predictions-json" not in html
+    assert "--onnx-bench" in html
+    assert "--onnx-report" not in html
+    assert "--all-sequences" in html
+    assert 'v.status === "failed"' in html
+    assert ">FAILED<" in html
+
+
+def test_stage1_1_summary_and_offboard_unweighted_jitter(tmp_path: Path) -> None:
+    runs_dir = tmp_path / "logs" / "runs"
+    _seed_stage1_runs(runs_dir)
+    s11_dir = runs_dir / "stage1_1"
+    _write_json(
+        s11_dir / "eval_seed10_11l_test.json",
+        {
+            "overall": {"mAP50": 0.6273, "per_class": {"cyclist": {"ap50": 0.4030}}},
+            "slices": {
+                "easy": {"mAP50": 0.7401},
+                "hard": {"mAP50": 0.3436},
+                "occluded": {"mAP50": 0.4512},
+                "far": {"mAP50": 0.2382},
+                "small": {"mAP50": 0.2691},
+            },
+        },
+    )
+    _write_json(
+        s11_dir / "seed10_11l_1280_metrics.json",
+        {"val": {"mAP50": 0.5076}},
+    )
+    _write_json(
+        s11_dir / "nuscenes_ood_r2_vlm_nr_11l.json",
+        {
+            "overall": {"frames": 404, "gt_count": 2523, "mAP50": 0.3100},
+            "by_condition": {
+                "day": {"frames": 283, "mAP50": 0.3800},
+                "night": {"frames": 81, "mAP50": 0.1400},
+                "night_after_rain": {"frames": 40, "mAP50": 0.1200},
+            },
+            "domain_shift": {
+                "night_vs_day": {"macro_delta_mAP50": -0.2400},
+                "night_after_rain_vs_day": {"macro_delta_mAP50": -0.2600},
+            },
+        },
+    )
+
+    payload = build_dashboard_payload(project_root=tmp_path, config_dir=Path("configs"))
+    s1 = payload["stage1_summary"]
+    assert len(s1["stage1_1_runs"]) == 1
+    assert s1["stage1_1_runs"][0]["run_id"] == "seed10_11l"
+    assert s1["stage1_1_runs"][0]["val_mAP50"] == 0.5076
+    assert s1["stage1_1_runs"][0]["test_mAP50"] == 0.6273
+    assert len(s1["stage1_1_ood"]) == 1
+    assert s1["stage1_1_ood"][0]["model_id"] == "r2_vlm_nr_11l"
+    assert s1["offboard_4d"]["unweighted_pos_jitter_before_m"] == 0.09
+    assert s1["offboard_4d"]["unweighted_pos_jitter_after_m"] == 0.009
+
+
+def test_cli_offboard_4d_help_shows_all_sequences() -> None:
+    from typer.testing import CliRunner
+
+    from autoloop.cli import app
+
+    res = CliRunner().invoke(app, ["offboard-4d", "--help"])
+    assert res.exit_code == 0
+    assert "--all-sequences" in res.stdout
