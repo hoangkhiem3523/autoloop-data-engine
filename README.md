@@ -20,7 +20,7 @@ flowchart LR
     SPLIT --> STU["1. Student Pre-label<br/>Stage 1: YOLO11s<br/>Stage 2: + PointPillars 3D"]
     STU --> F1["2A. Cheap Local Gate (0 CU)<br/>Entropy + LiDAR Depth / Auto-QC<br/>Filters ~70% easy frames"]
     F1 -->|"Top 30% suspicious"| F2["2B. VLM Critic (Colab)<br/>Qwen2.5-VL-3B / 7B-4bit<br/>Cross-Modal Disagreement"]
-    F2 -->|"Top 15% hardest"| TOOL["3. Review Tool (Local)<br/>FastAPI + React/Three.js<br/>ROI Multi-Frame + Multi-Sweep"]
+    F2 -->|"Top 15% hardest"| TOOL["3. Review Tool (Local · Frozen)<br/>Zero-Dep HTTP + HTML5 2D/BEV<br/>DontCare + Multi-Frame QC"]
     TOOL -->|"Gold GT + Replay"| TRAIN["4. Fine-Tune Loop (Colab)<br/>Active Learning vs Random Baseline"]
     TRAIN --> EVAL["5. Slice Eval & ONNX Gate<br/>Easy/Mod/Hard/Far/Occl + OOD<br/>ONNX FP32/FP16/INT8"]
     EVAL -->|"Pass Regression Gate"| STU
@@ -69,20 +69,13 @@ Every `autoloop` command automatically emits:
 
 ---
 
-## Two-Stage Roadmap (8 Weeks · 2–3h/Evening)
+## Two-Stage Roadmap & Scope Freeze (`ADR-014`)
 
-- **Stage 1 (Weeks 1–4) — Multimodal 2D + LiDAR-Depth + VLM Closed-Loop MVP**
-  - Week 1: KITTI Tracking setup, verified 3D↔2D geometry, frozen sequence split, Auto-QC, Seed `YOLO11s`.
-  - Week 2: Two-stage mining (local uncertainty + LiDAR depth → gated `Qwen2.5-VL` critic) + temporal diversity.
-  - Week 3: Fast Review-by-Exception web tool + 3 Active Learning rounds vs. Random baseline.
-  - Week 4: ONNX FP32/FP16/INT8 benchmark, slice regression gate, `nuScenes` Night/Rain OOD test, live demo.
-- **Stage 2 (Weeks 5–8) — 3D LiDAR–Camera Closed-Loop & Multi-Frame Engine**
-  - Week 5: Colab `spconv-cu124` + `OpenPCDet` smoke test & 3D Seed `PointPillars`.
-  - Week 6: 3D↔2D Cross-Modal Critic + temporal track Auto-QC (ID-switch / teleport / size jitter).
-  - Week 7: ROI-only WebGL scissor rendering + Track-Local Multi-Sweep + performance trace benchmarks.
-  - Week 8: 3 Active Learning 3D rounds vs. Random baseline + engineering trade-offs report.
+- **Stage 1 & 1.5 (`v0.2.0`) — FROZEN:** 2D + LiDAR-Depth Active Learning (`r2_al` `0.6479`), ONNX FP32/INT8 (`CPU`), `nuScenes` Day/Night/Rain OOD, 21-seq 4D Offboard (`840` tracks, jitter `0.0859 → 0.0067 m` `-92.2%`), Control Tower Views `01–09`, and `101` pytest tests are complete and frozen.
+- **Stage 1.1 (`ADR-011`, `ADR-013`, `ADR-014`) — ACTIVE:** 4-rung unconfounded `YOLO11l @ 1280px` ablation (`seed10` → `r2_random` vs `r2_vlm_only` → `r2_vlm_nr`) + canonical `slice_eval.py` ONNX `1280px` benchmark on Colab L4.
+- **Stage 2 (`ADR-012`, `ADR-014`) — CONDITIONAL (30-Min Go/No-Go Gate):** `PointPillars` 3D on Colab L4 is strictly capped at a 30-minute smoke test (due to Colab `Python 3.13 / CUDA 13.0` ABI). If blocked, Stage 2 stays `Experimental` and `v1.0.0` ships on `2D + VLM-7B Ablation + Night/Rain OOD + 4D Offboard + ONNX`. *(React/Three.js WebGL UI is cut.)*
 
-See [`docs/master_plan.md`](docs/master_plan.md) for full weekly exit criteria and CU budget.
+See [`docs/master_plan.md`](docs/master_plan.md) for invariants and CU budget.
 
 ---
 
@@ -106,12 +99,12 @@ All numbers are tracked exclusively in [`EXPERIMENTS.md`](EXPERIMENTS.md). No si
 | **Stage 1 (`v0.2.0`)** | Done (`0 CU` local RTX 3050) | `EXPERIMENTS.md` (`r2_al` `0.6479`, ONNX FP32 `50.77 ms`, `nuScenes` Night `0.0040`, 21-seq 4D `59.83%`) |
 | **Stage 1.1 (`ADR-011`)** | Code / Tests / Notebook Ready *(Colab L4 Pending)* | `docs/qc_guideline.md`, `domain_adapt.py`, `vlm_critic.py`, `01_colab_stage1_1_*.ipynb` |
 | **Stage 2 (`ADR-012`)** | Code / Tests / Notebook Ready *(Colab L4 Pending)* | `eval_3d.py`, `critic_3d.py`, `kitti3d_export.py`, `pointpillars.py`, `02_colab_stage2_*.ipynb` |
-| **Decisions & Tests** | `ADR-001`–`ADR-013` · `101` pytest passing | `DECISIONS.md`, `docs/logs/dev_log.md`, `.github/workflows/ci.yml` |
+| **Decisions & Tests** | `ADR-001`–`ADR-014` · `101` pytest passing *(frozen)* | `DECISIONS.md`, `AGENTS.md`, `.github/workflows/ci.yml` |
 
 ### Stage 1 `v0.2.0` Highlights
 - **Active Learning Gain (`0 CU`, local RTX 3050):** `r2_al` (20% pool, 911 frames) leads `golden_test` at **`0.6479` mAP@50**, outperforming Random R2 on `easy` (`+0.0176`), `small` (`+0.0200`), `far` (`+0.0061`), and scarce `cyclist` (`+0.0243`). Round 3 regressions were caught automatically by the Decision Engine (`ROLLBACK` on `r3_al`).
 - **Deployment & OOD Reality Check:** ONNX FP32 hits **`0.6432` mAP@50 @ `50.77 ms` CPU** (Dynamic INT8 shrinks `3.87×` to `9.33 MB` but runs `~2×` slower on CPU). On `nuScenes v1.0-mini`, `r2_al` jumps **`+0.0900`** on Day (`0.3517`) but collapses at Night (`0.0040`, `-98.9%`).
-- **4D Offboard & SEA Gap Audit:** Full `21/21` KITTI Tracking OxTS world-frame RTS + `±2` multi-sweep rescued **`59.83%`** sparse tracks (`4.01×` density, jitter `-90.9%`). Audited `visaitech/vehicle-mixed-traffic-detection` (`57.04%` two-wheeler vs KITTI `4.40%`).
+- **4D Offboard & SEA Gap Audit:** Full `21/21` KITTI Tracking OxTS world-frame RTS + `±2` multi-sweep rescued **`59.83%`** sparse tracks (`4.01×` density, track-weighted jitter **`0.0859 → 0.0067 m`**, `-92.2%`). Audited `visaitech/vehicle-mixed-traffic-detection` (`57.04%` two-wheeler vs KITTI `4.40%`).
 - **Control Tower Workbench (Views `01`–`09`):** Live Industrial Technical Light UI (`DESIGN.md`) covering Dataset/Split, Auto-QC, Mining Queue, Run Ledger, Stage 1 Playbook, Review Gate, AL Curve + ONNX + OOD Eval, Decision Agent, and 4D & Domain Gap.
 
 ---
@@ -161,7 +154,7 @@ autoloop-data-engine/
 ├── training/colab/               # Scripts 00-05 (env smoke, YOLO11, VLM critic, ONNX, PointPillars smoke & train)
 ├── CHANGELOG.md                  # Keep a Changelog 1.1.0 release history
 ├── CONTRIBUTING.md               # Branching, Conventional Commits, PR & release checklist
-├── DECISIONS.md                  # Architecture Decision Records (ADR-001 -> ADR-013)
+├── DECISIONS.md                  # Architecture Decision Records (ADR-001 -> ADR-014)
 ├── DESIGN.md                     # Industrial Technical Light UI spec & anti-slop ban list
 ├── EXPERIMENTS.md                # Single Source of Truth experiment log
 ├── LICENSE                       # MIT License

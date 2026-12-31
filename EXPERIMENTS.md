@@ -57,9 +57,9 @@
 
 | Sequences | Total Tracks | Static / Dynamic | Mean Pos Jitter (Before → After) | Sparse Tracks (`<15 pts`) | Rescued (`>=15 pts`) | Mean Density Gain |
 | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **21 / 21** (`0000`–`0020`) | **840** | **`422` / `418`** (`50.2% / 49.8%`) | **`0.0825 → 0.0075 m`** (`-90.9%` seq-mean) | `346` | **`207` (`59.83%`)** | **`4.01×`** (`2.57×–6.45×`) |
+| **21 / 21** (`0000`–`0020`) | **840** | **`422` / `418`** (`50.2% / 49.8%`) | **`0.0859 → 0.0067 m`** (`-92.2%`, track-weighted) | `346` | **`207` (`59.83%`)** | **`4.01×`** (`2.57×–6.45×`) |
 
-> **Aggregation Note:** Unweighted arithmetic mean across the 21 sequences is `0.0825 → 0.0075 m` (`-90.9%`). Track-weighted mean across all `840` tracks (as displayed in Control Tower View `09`) is `0.0859 → 0.0067 m` (`-92.2%`).
+> **Canonical Formula (`ADR-014`):** Track-weighted mean across all `840` tracks matches Control Tower View `09` (`0.0859 → 0.0067 m`, `-92.2%`). *(For reference only: unweighted 21-sequence arithmetic mean is `0.0825 → 0.0075 m`, `-90.9%`.)* Stage 1.5 is **FROZEN**.
 
 ### Cross-Domain Two-Wheeler Gap Audit (Real Counts)
 
@@ -71,23 +71,34 @@
 
 ---
 
-## Stage 1.1 — Heavy `YOLO11l @ 1280px` + `Qwen2.5-VL-7B` Critic + Night/Rain (Colab L4)
+## Stage 1.1 — 4-Rung Unconfounded `1280px` Ablation (`YOLO11l` + `Qwen2.5-VL-7B` + Night/Rain, Colab L4)
 
-*(Hardware: Google Colab `L4 (24 GB)`, `Python 3.13.18`, `torch 2.14.1+cu130`, `epochs=35`, `imgsz=1280`, `batch=4`, `patience=10`, `cos_lr=True`, `lr0=0.003`, `seed=42`.)*
+*(Hardware: Google Colab `L4 (24 GB)`, `Python 3.13.18`, `torch 2.14.1+cu130`, `epochs=35`, `imgsz=1280`, `batch=4`, `patience=10`, `cos_lr=True`, `seed=42`. Note: Ultralytics `optimizer='auto'` locks all runs to identical `AdamW(lr=0.001429, momentum=0.9)`.)*
 
-| Run | Method | Train Frames | Raw Ultralytics `val` / `test` mAP@50 | Canonical `ADR-007` `golden_test` mAP@50 | Easy / Mod / Hard | Occl / Far / Small | Car / Ped / Cyclist | Status |
+| Run | Strategy / Control | Train Frames | Canonical `ADR-007` `golden_test` mAP@50 | Easy / Mod / Hard | Occl / Far / Small | Car / Ped / Cyclist | `nuScenes` OOD (Overall / Night) | Status |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| `seed10_11l_1280` | Seed `YOLO11l @ 1280px` | `455` (10%) | `0.5076` / `0.6430` | `0.6273` | `0.7401` / `0.5102` / `0.3436` | `0.4512` / `0.2382` / `0.2691` | `0.8143` / `0.6646` / `0.4030` | Done (Drive backed up) |
-| `r2_vlm_nr_11l_1280` | AL-VLM (`Qwen2.5-VL-7B`) + Night/Rain | `1,458` (`911` base + `319` night + `228` rain) | _TBD_ | _TBD_ | _TBD_ | _TBD_ | _TBD_ | Pending Cell 7 resume |
+| `seed10_11l_1280` | Seed `YOLO11l` (10% pool) | `455` (10%) | `0.6273` | `0.7401` / `0.5102` / `0.3436` | `0.4512` / `0.2382` / `0.2691` | `0.8143` / `0.6646` / `0.4030` | _Pending Cell 8_ | Done (raw `.val()` `0.5076` / `0.6430`) |
+| `r2_random_11l_1280` | **Control:** Random R2 (no NR) | `911` (20%) | _TBD_ | _TBD_ | _TBD_ | _TBD_ | _TBD_ | Pending L4 Cell 8 |
+| `r2_vlm_only_11l_1280` | **Control:** VLM-7B R2 (no NR) | `911` (20%) | _TBD_ | _TBD_ | _TBD_ | _TBD_ | _TBD_ | Pending L4 Cell 8 |
+| `r2_vlm_nr_11l_1280` | VLM-7B R2 + Night/Rain | `1,458` (`911` base + `319` night + `228` rain) | _TBD_ | _TBD_ | _TBD_ | _TBD_ | _TBD_ | Running L4 Cell 7 |
 
 > **Domain Adapt Manifest (`logs/runs/stage1_1/domain_adapt_manifest.json`):** `train_base=911`, `train_night=319`, `train_rain=228`, `train_total=1,458`, `val_untouched=1,729`, `test_untouched=1,725` (`selection_sha256: 9ba65deca7c9...`).
+> **Metric Policy (`ADR-014`):** All table comparisons use `slice_eval.py` (`ADR-007` ignore masking) at matching training resolution (`640px` or `1280px`). Never compare raw Ultralytics `.val()` directly against `slice_eval.py`.
 
 ---
 
-## Stage 2 — 3D LiDAR–Camera Closed-Loop (`PointPillars` — Planned)
+## Stage 2 — 3D LiDAR `PointPillars` (Conditional — 30-Min Colab ABI Go/No-Go Gate, `ADR-014`)
 
 | Run ID | Method | Pool Fraction | 3D mAP (Mod) | 3D mAP (Hard) | BEV mAP (Mod) | Far `>=35m` Recall | CU Spent | Status |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| _TBD_ | Seed `PointPillars` | 10% | — | — | — | — | — | Pending |
-| _TBD_ | Random 3D R2/R3 | 20%/30% | — | — | — | — | — | Pending |
-| _TBD_ | AutoLoop 3D AL R2/R3 | 20%/30% | — | — | — | — | — | Pending |
+| _TBD_ | Seed `PointPillars` | 10% | — | — | — | — | — | Gated (30-min smoke test) |
+| _TBD_ | Random 3D R2/R3 | 20%/30% | — | — | — | — | — | Pending Go/No-Go |
+| _TBD_ | AutoLoop 3D AL R2/R3 | 20%/30% | — | — | — | — | — | Pending Go/No-Go |
+
+---
+
+## Known Limitations & Threats to Validity
+
+1. **Small `golden_test` Sample Variance:** KITTI Tracking's locked `golden_test` split comprises `4` sequences (`0013`, `0016`, `0018`, `0020`; `1,725` frames), so rare-class (`cyclist`) and hard-slice deltas can exhibit noticeable sequence-level variance.
+2. **Legacy `vlm_critic_7b.jsonl` Default Image Size (~1.4% Offset):** The completed `Qwen2.5-VL-7B` run fell back to default `1242×375` instead of exact per-sequence dimensions (e.g., `1224×370`, ~1.4% delta — negligible relative to the `IoU=0.40` matching threshold). Fixed in `cli.py` + `02_run_vlm_critic.py` for future runs; per `ADR-014`, the 7B GPU job will not be re-run.
+3. **Stage 2 Colab ABI Constraint:** Colab L4 defaults to `Python 3.13.18` + `torch 2.14.1+cu130`, where prebuilt `spconv`/`OpenPCDet` wheels may be unavailable. Per `ADR-014`, Stage 2 is strictly capped at a 30-minute smoke test before falling back to `Experimental` status.

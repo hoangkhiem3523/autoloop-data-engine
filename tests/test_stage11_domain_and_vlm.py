@@ -195,9 +195,14 @@ def test_colab_notebooks_are_valid_nbformat4() -> None:
     assert "--imgsz 1280" in nb01_raw
     assert "03_export_and_bench_onnx.py" in nb01_raw
     nb01_cells = json.loads(nb01_raw)["cells"]
-    cell7_src = "".join(nb01_cells[-1]["source"])
+    nb01_by_id = {c.get("metadata", {}).get("id"): "".join(c["source"]) for c in nb01_cells}
+    cell7_src = nb01_by_id["s11_train_eval_onnx"]
     assert "--imgsz 1280" in cell7_src
     assert "--imgsz 640" not in cell7_src
+    cell8_src = nb01_by_id["s11_ablation_controls"]
+    assert "r2_rand_11l_1280" in cell8_src
+    assert "r2_vlm_only_11l_1280" in cell8_src
+    assert "nuscenes_ood_seed10_11l.json" in cell8_src
 
     nb02_cells = json.loads(nb02_path.read_text(encoding="utf-8"))["cells"]
     nb02_all = "\n".join("".join(c["source"]) for c in nb02_cells)

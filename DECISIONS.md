@@ -123,3 +123,17 @@ Every structural, mathematical, and operational choice in **AutoLoop Data Engine
 - **Evidence:** Live Colab L4 run (`vlm_critic_7b.jsonl`, `989` rows): `774/989` frames had `matched_same_class == 0` (`mean_disagree = 0.8869`), with `vlm_y1/y2` median collapsed to `66.0 / 85.5 px`. Inverting row 0's box `[355.212, 57.75, 525.366, 96.375]` by `(1000/1242, 1000/375)` yielded exact integers `[286, 154, 423, 257]`, proving `Qwen2.5-VL-7B` emits native pixel coordinates while `coord_mode="auto"` mistook frames with `max_x <= 1000` on ultra-wide `1242×375` KITTI images for `[0..1000]` normalized outputs.
 - **Decision:** Add `resolve_vlm_coord_mode()` (`"pixel"` for `Qwen2.5-VL`, `"qwen1000"` for `Qwen2-VL`), align `build_vlm_critic_prompt()` coordinate instructions, tighten `coord_mode="auto"` to require `max_y > img_h or max_x > img_w` before scaling from `1000`, and add `rescale_qwen25_vlm_jsonl()` (`02_run_vlm_critic.py --rescale-existing`) to losslessly recover already-computed JSONL outputs in ~2 seconds with zero wasted Colab CU.
 - **Fail-Closed Guardrails & Rollback Trigger:** Recovery only transforms rows whose inverted coordinates match exact integers within `1e-2` and stay inside image bounds, leaving native pixel rows untouched. Atomic `.tmp` + `os.replace()` write prevents partial file corruption.
+
+---
+
+## ADR-014: Scope Freeze, Unconfounded 1280px Ablation Controls, Canonical ONNX Eval & Stage 2 30-Min Go/No-Go Gate
+- **Status:** Accepted
+- **Risk Level:** low
+- **Evidence:** Stage 1 (`v0.2.0`), 4D Offboard (`21/21` seqs, `840` tracks), Control Tower (`Views 01–09`), and `101` pytest tests are complete; Stage 1.1's `r2_vlm_nr_11l_1280` confounded pool size (`10%→20%`), VLM selection, and Night/Rain augmentation; `03_export_and_bench_onnx.py` previously scored ONNX via raw `YOLO.val()` instead of `ADR-007` `slice_eval.py`; Colab L4 runs `Python 3.13.18` + `torch 2.14.1+cu130` which risks `spconv`/`OpenPCDet` ABI stalls.
+- **Decision:**
+  1. **Freeze non-experimental surfaces:** Control Tower UI (`src/autoloop/ui/*`, `tool/`), 4D Offboard (`track4d.py`, canonical metric = track-weighted `0.0859 → 0.0067 m`, `-92.2%`), locked `vlm_critic_7b.jsonl` (do NOT re-run 7B GPU for ~1.4% fallback dims), and governance/docs/test churn are frozen until `v1.0.0` sign-off.
+  2. **Require 4-rung unconfounded `1280px` ablation:** `seed10_11l_1280` (10%) → `r2_random_11l_1280` (20% random, no NR) vs `r2_vlm_only_11l_1280` (20% VLM-7B, no NR) → `r2_vlm_nr_11l_1280` (20% VLM-7B + Night/Rain).
+  3. **Single canonical 2D metric:** Score all `.pt` and `.onnx` models via `slice_eval.py` (`ADR-007` ignore masking) at matching training resolution (`640px` / `1280px`); use `onnxruntime` strictly for latency/FPS.
+  4. **Hard 30-min Stage 2 Go/No-Go gate:** Time-box Colab L4 `spconv`/`OpenPCDet` smoke testing to 30 wall-clock minutes (including `micromamba py311 + cu124` fallback); if it fails, classify Stage 2 as `Experimental` and ship `v1.0.0` on `2D + VLM-7B Ablation + Night/Rain OOD + 4D Offboard + ONNX`.
+- **Alternatives Rejected:** Re-running `Qwen2.5-VL-7B` on GPU for 1.4% dimension delta; building a React/Three.js WebGL UI; open-ended debugging of `spconv` on `Python 3.13 / CUDA 13.0`; reporting unmasked Ultralytics `.val()` alongside `ADR-007` mAP.
+- **Fail-Closed Guardrails & Rollback Trigger:** Enforced via `AGENTS.md` Rules `7–10` and `EXPERIMENTS.md` Limitations. Reopen frozen modules only for reproducible data-leakage or metric-correctness bugs.

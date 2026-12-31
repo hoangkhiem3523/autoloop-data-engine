@@ -13,9 +13,74 @@ import argparse
 import json
 import math
 import shutil
+import sys
 import time
 from pathlib import Path
 from typing import Any
+
+# Allow standalone execution from repo root or Colab
+_SRC_DIR = Path(__file__).resolve().parent.parent.parent / "src"
+if _SRC_DIR.is_dir() and str(_SRC_DIR) not in sys.path:
+    sys.path.insert(0, str(_SRC_DIR))
+
+
+def _evaluate_onnx_adr007(
+    onnx_path: Path,
+    root_dir: Path,
+    config_dir: Path,
+    imgsz: int,
+    conf: float = 0.05,
+    iou: float = 0.60,
+) -> dict[str, Any]:
+    """Score exported ONNX using canonical AutoLoop slice_eval.py (ADR-007 ignore masking)."""
+    from autoloop.config import load_project_config
+    from autoloop.core.schemas import Box2D
+    from autoloop.eval.slice_eval import evaluate_predictions_by_slice
+    from autoloop.eval.yolo_infer import run_yolo_inference_on_split
+    from autoloop.models.base import Detection2D
+
+    cfg, sha_map = load_project_config(config_dir)
+    raw_preds = run_yolo_inference_on_split(
+        weights_path=onnx_path,
+        root_dir=root_dir,
+        dataset_cfg=cfg.dataset,
+        split="golden_test",
+        imgsz=imgsz,
+        conf=conf,
+        iou=iou,
+        output_format="eval",
+    )
+    preds_map: dict[tuple[str, int], list[Detection2D]] = {}
+    for entry in raw_preds:
+        key = (str(entry["seq_id"]), int(entry["frame_id"]))
+        dets: list[Detection2D] = []
+        for d in entry.get("detections", []):
+            x1, y1, x2, y2 = (float(v) for v in d["box2d"])
+            dets.append(
+                Detection2D(
+                    canonical_class=str(d["canonical_class"]),
+                    score=float(d["score"]),
+                    box2d=Box2D(x1=x1, y1=y1, x2=x2, y2=y2),
+                )
+            )
+        preds_map[key] = dets
+
+    rep = evaluate_predictions_by_slice(
+        root_dir=root_dir,
+        predictions=preds_map,
+        dataset_cfg=cfg.dataset,
+        split="golden_test",
+        dataset_config_sha256=sha_map["dataset"],
+    )
+    return {
+        "golden_test_mAP50": round(float(rep["overall"]["mAP50"]), 4),
+        "eval_protocol": "slice_eval_adr007",
+        "slices_mAP50": {
+            k: round(float(rep["slices"][k]["mAP50"]), 4)
+            for k in ("easy", "moderate", "hard", "occluded", "far", "small")
+            if k in rep["slices"]
+        },
+    }
 
 
 def compute_delta_vs_fp32(results: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -80,6 +145,10 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Export and benchmark YOLO11 ONNX variants")
     parser.add_argument("--weights", type=Path, required=True)
     parser.add_argument("--data-yaml", type=Path, required=True)
+    parser.add_argument("--root-dir", type=Path, default=Path("data/kitti_tracking"))
+    parser.add_argument("--config-dir", type=Path, default=Path("configs"))
+    parser.add_argument("--conf", type=float, default=0.05)
+    parser.add_argument("--iou", type=float, default=0.60)
     parser.add_argument("--imgsz", type=int, default=640)
     parser.add_argument("--runs", type=int, default=30)
     parser.add_argument("--output-dir", type=Path, default=Path("runs/onnx_bench"))
@@ -114,6 +183,12 @@ def main() -> None:
         ),
     ]
 
+    use_adr007 = (
+        (args.root_dir / "training" / "label_02").is_dir()
+        and (args.root_dir / "training" / "image_02").is_dir()
+        and args.config_dir.is_dir()
+    )
+
     results: list[dict[str, Any]] = []
     for precision, export_kwargs in variants:
         try:
@@ -122,15 +197,28 @@ def main() -> None:
             target = args.output_dir / f"{args.weights.stem}_{precision.lower()}.onnx"
             shutil.copy2(exported, target)
 
-            eval_res = YOLO(str(target)).val(
-                data=str(args.data_yaml), split="test", imgsz=args.imgsz
-            )
-            map50 = round(float(eval_res.box.map50), 4)
+            if use_adr007:
+                eval_info = _evaluate_onnx_adr007(
+                    onnx_path=target,
+                    root_dir=args.root_dir,
+                    config_dir=args.config_dir,
+                    imgsz=args.imgsz,
+                    conf=args.conf,
+                    iou=args.iou,
+                )
+            else:
+                eval_res = YOLO(str(target)).val(
+                    data=str(args.data_yaml), split="test", imgsz=args.imgsz
+                )
+                eval_info = {
+                    "golden_test_mAP50": round(float(eval_res.box.map50), 4),
+                    "eval_protocol": "ultralytics_val_fallback",
+                }
             bench = _bench_onnx_file(target, imgsz=args.imgsz, runs=args.runs)
             results.append(
                 {
                     "precision": precision,
-                    "golden_test_mAP50": map50,
+                    **eval_info,
                     "delta_mAP50_vs_fp32": None,
                     **bench,
                 }

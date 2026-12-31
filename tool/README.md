@@ -6,4 +6,4 @@
   - `07 Eval & Gate`: Stage 1 AL vs Random benchmark + SVG curve, Slice Evaluation, ONNX FP32/INT8, and `nuScenes` OOD Day/Night/Rain
   - `08 Decision Agent`: dry-run/apply auto-triage (`train_pool` only), Next-Action verdict, release gate guardrails & audit trail
   - `09 4D & Domain`: 21-sequence 4D Offboard RTS + Multi-Sweep table & cross-domain two-wheeler gap audit
-- **Stage 2 Full WebGL Upgrade (Planned):** Optional React/TypeScript + Three.js scissor canvas for Track-Local Multi-Sweep editing.
+- **Status: FROZEN (`ADR-014`)** — Views `01`–`09` (including View `06` BEV 3D canvas and `DontCare` overlay) are feature-complete and frozen. Do not add new views or React/Three.js/WebGL frontends.
