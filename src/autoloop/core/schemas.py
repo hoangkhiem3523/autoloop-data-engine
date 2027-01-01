@@ -151,3 +151,24 @@ class QCFlag:
     severity: Literal["info", "warning", "error"]
     message: str
     details: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class Detection2D:
+    """2D bounding-box detection in image pixel coordinates."""
+
+    canonical_class: str
+    score: float
+    box2d: Box2D
+    class_probs: dict[str, float] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class CriticFeedback:
+    """Structured output returned by a VLM Critic (e.g., Qwen2.5-VL) on gated frames."""
+
+    frame_id: int
+    proposed_boxes: list[Detection2D]
+    disagreement_score: float
+    rationale: str
+    raw_response: dict[str, Any] = field(default_factory=dict)

@@ -1,4 +1,4 @@
-"""Stage 1 zero-CU local mining gate: prediction uncertainty + LiDAR depth anomaly."""
+"""Stage 1 zero-CU local mining gate: summed binary entropy + LiDAR corridor anomaly."""
 
 from __future__ import annotations
 
@@ -14,42 +14,50 @@ from autoloop.core.geometry import (
     compute_lidar_depth_consistency_from_uv,
     velo_to_cam_rect,
 )
-from autoloop.core.schemas import Calibration
-from autoloop.models.base import Detection2D
+from autoloop.core.schemas import Calibration, Detection2D
+
+_VRU_CLASSES = frozenset({"pedestrian", "cyclist"})
 
 
 def compute_detection_uncertainty(det: Detection2D) -> float:
-    """Compute per-detection uncertainty in [0, 1], peaking near confidence = 0.5."""
+    """Compute per-detection uncertainty in [0, 1] using normalized binary Shannon entropy."""
     score = float(det.score)
     if not math.isfinite(score):
         score = 0.5
-    score = min(1.0, max(0.0, score))
-    u_conf = 1.0 - abs(2.0 * score - 1.0)
+    p = min(1.0 - 1e-6, max(1e-6, score))
+    u_conf = -(p * math.log2(p) + (1.0 - p) * math.log2(1.0 - p))
     if len(det.class_probs) >= 2:
-        probs = [max(0.0, float(p)) for p in det.class_probs.values()]
+        probs = [max(0.0, float(v)) for v in det.class_probs.values()]
         total = sum(probs)
         if total > 0.0:
-            norm_probs = [p / total for p in probs if p > 0.0]
-            entropy = -sum(p * math.log(p) for p in norm_probs)
+            norm_probs = [v / total for v in probs if v > 0.0]
+            entropy = -sum(v * math.log(v) for v in norm_probs)
             u_ent = min(1.0, max(0.0, entropy / math.log(len(det.class_probs))))
             return float(0.6 * u_conf + 0.4 * u_ent)
     return float(u_conf)
 
 
-def compute_frame_uncertainty(detections: list[Detection2D]) -> float:
-    """Aggregate frame-level uncertainty from student detections.
+def compute_frame_uncertainty(
+    detections: list[Detection2D],
+    candidate_conf_threshold: float = 0.10,
+    vru_class_weight: float = 1.5,
+    decay_scale: float = 0.25,
+) -> float:
+    """Aggregate frame-level expected error via VRU-weighted summed detection entropy.
 
-    Empty detection frames return 0.35 (neutral-elevated) so total misses are not buried
-    at 0.0 when LiDAR detects unexplained foreground objects.
+    Sums per-box binary entropy across candidate boxes (``score >= candidate_conf_threshold``)
+    and maps into ``[0, 1)`` via ``1 - exp(-decay_scale * raw_sum)``.
     """
-    if not detections:
-        return 0.35
-    uncertainties = sorted((compute_detection_uncertainty(d) for d in detections), reverse=True)
-    top3 = uncertainties[:3]
-    top3_mean = sum(top3) / len(top3)
-    borderline = sum(1 for d in detections if 0.15 <= d.score <= 0.55)
-    borderline_ratio = borderline / len(detections)
-    return float(min(1.0, max(0.0, 0.7 * top3_mean + 0.3 * borderline_ratio)))
+    raw_sum = 0.0
+    for det in detections:
+        score = float(det.score)
+        if not math.isfinite(score) or score < candidate_conf_threshold:
+            continue
+        w_cls = vru_class_weight if det.canonical_class in _VRU_CLASSES else 1.0
+        raw_sum += w_cls * compute_detection_uncertainty(det)
+    if raw_sum <= 0.0:
+        return 0.0
+    return round(1.0 - math.exp(-decay_scale * raw_sum), 6)
 
 
 def compute_frame_lidar_anomaly(
@@ -58,34 +66,59 @@ def compute_frame_lidar_anomaly(
     calib: Calibration | None,
     geom_cfg: GeometryConfig,
     image_size: tuple[int, int],
+    operating_conf_threshold: float = 0.20,
+    corridor_half_width_m: float = 4.5,
+    corridor_z_range_m: tuple[float, float] = (3.0, 35.0),
+    corridor_y_range_m: tuple[float, float] = (-1.0, 1.35),
+    cell_size_m: float = 0.5,
+    min_pts_per_cell: int = 5,
 ) -> dict[str, Any]:
     """Score cross-modal 2D-detection vs LiDAR geometry anomalies.
 
-    Catches:
-      - Ghost False Positives (2D boxes containing < min_lidar_pts_in_2d_box points)
-      - Depth-noisy boxes (high IQR mixing foreground/background)
-      - Missed foreground objects (elevated road-plane-filtered LiDAR points outside all 2D boxes)
+    Evaluates box-level LiDAR consistency strictly on operating detections
+    (``score >= operating_conf_threshold``) and counts unexplained BEV cells inside the
+    forward driving corridor in **KITTI rectified camera coordinates**:
+      - ``+X`` right (lateral): ``|x_cam| <= corridor_half_width_m``
+        (equivalent to ``|y_velo| <= corridor_half_width_m`` in Velodyne coords)
+      - ``+Y`` down (vertical, road plane ~1.65-1.75m): ``y_min <= y_cam <= y_max``
+      - ``+Z`` forward (depth): ``z_min <= z_cam <= z_max``
     """
     if points_velo is None or calib is None or points_velo.size == 0:
         return {
             "lidar_available": False,
             "anomaly_score": 0.0,
+            "empty_box_count": 0,
+            "noisy_box_count": 0,
             "empty_box_ratio": 0.0,
             "noisy_box_ratio": 0.0,
+            "unexplained_corridor_cells": 0,
             "unexplained_lidar_ratio": 0.0,
+            "corridor_frame": "cam_rect_x",
+            "corridor_half_width_m": corridor_half_width_m,
         }
 
-    # Project LiDAR ONCE per frame for both per-box consistency and foreground coverage (RT-16)
     xyz = _ensure_xyz(points_velo)
     if xyz.shape[0] == 0:
         return {
             "lidar_available": False,
             "anomaly_score": 0.0,
+            "empty_box_count": 0,
+            "noisy_box_count": 0,
             "empty_box_ratio": 0.0,
             "noisy_box_ratio": 0.0,
+            "unexplained_corridor_cells": 0,
             "unexplained_lidar_ratio": 0.0,
+            "corridor_frame": "cam_rect_x",
+            "corridor_half_width_m": corridor_half_width_m,
         }
 
+    op_dets = [
+        d
+        for d in detections
+        if math.isfinite(float(d.score)) and d.score >= operating_conf_threshold
+    ]
+
+    # Project LiDAR ONCE per frame from Velodyne -> KITTI rectified camera frame (cam_rect)
     pts_cam = velo_to_cam_rect(xyz, calib)
     cull_cam = pts_cam[pts_cam[:, 2] >= max(0.05, geom_cfg.min_depth_m * 0.5)]
     img_w, img_h = image_size
@@ -103,7 +136,7 @@ def compute_frame_lidar_anomaly(
 
     empty_count = 0
     noisy_count = 0
-    for det in detections:
+    for det in op_dets:
         stats = compute_lidar_depth_consistency_from_uv(
             frame_uv,
             frame_z,
@@ -119,39 +152,57 @@ def compute_frame_lidar_anomaly(
         elif stats.is_noisy:
             noisy_count += 1
 
-    n_det = len(detections)
+    n_det = len(op_dets)
     empty_ratio = (empty_count / n_det) if n_det > 0 else 0.0
     noisy_ratio = (noisy_count / n_det) if n_det > 0 else 0.0
 
-    # Foreground elevated LiDAR check (in rectified cam0: +Y down, road ~ y=1.65-1.75m)
-    fg_mask = (
-        (cull_cam[:, 2] >= 3.0)
-        & (cull_cam[:, 2] <= 45.0)
-        & (cull_cam[:, 1] >= -2.5)
-        & (cull_cam[:, 1] <= 1.35)
+    # Lateral driving corridor in KITTI cam_rect: |x_cam| <= corridor_half_width_m
+    # (corresponds to |y_velo| <= corridor_half_width_m in Velodyne coords).
+    z_min, z_max = corridor_z_range_m
+    y_min, y_max = corridor_y_range_m
+    corridor_mask = (
+        (np.abs(cull_cam[:, 0]) <= corridor_half_width_m)
+        & (cull_cam[:, 2] >= z_min)
+        & (cull_cam[:, 2] <= z_max)
+        & (cull_cam[:, 1] >= y_min)
+        & (cull_cam[:, 1] <= y_max)
         & in_bounds
     )
-    uv_view = uv_all[fg_mask]
+    corr_uv = uv_all[corridor_mask]
+    corr_cam = cull_cam[corridor_mask]
     unexplained_ratio = 0.0
-    if uv_view.shape[0] > 0:
-        covered = np.zeros(uv_view.shape[0], dtype=bool)
-        for det in detections:
+    unexplained_cells = 0
+    if corr_uv.shape[0] > 0:
+        covered = np.zeros(corr_uv.shape[0], dtype=bool)
+        for det in op_dets:
             b = det.box2d
             covered |= (
-                (uv_view[:, 0] >= b.x1)
-                & (uv_view[:, 0] <= b.x2)
-                & (uv_view[:, 1] >= b.y1)
-                & (uv_view[:, 1] <= b.y2)
+                (corr_uv[:, 0] >= b.x1)
+                & (corr_uv[:, 0] <= b.x2)
+                & (corr_uv[:, 1] >= b.y1)
+                & (corr_uv[:, 1] <= b.y2)
             )
         unexplained_ratio = float(np.mean(~covered))
+        unexp_cam = corr_cam[~covered]
+        if unexp_cam.shape[0] > 0:
+            gx = np.floor(unexp_cam[:, 0] / cell_size_m).astype(np.int32)
+            gz = np.floor(unexp_cam[:, 2] / cell_size_m).astype(np.int32)
+            _, counts = np.unique(gx * 10000 + gz, return_counts=True)
+            unexplained_cells = int(np.sum(counts >= min_pts_per_cell))
 
-    score = min(1.0, max(0.0, 0.45 * empty_ratio + 0.25 * noisy_ratio + 0.30 * unexplained_ratio))
+    raw_penalty = 0.60 * empty_count + 0.35 * noisy_count + 0.08 * min(unexplained_cells, 12)
+    score = (1.0 - math.exp(-raw_penalty)) if raw_penalty > 0.0 else 0.0
     return {
         "lidar_available": True,
         "anomaly_score": round(score, 4),
+        "empty_box_count": empty_count,
+        "noisy_box_count": noisy_count,
         "empty_box_ratio": round(empty_ratio, 4),
         "noisy_box_ratio": round(noisy_ratio, 4),
+        "unexplained_corridor_cells": unexplained_cells,
         "unexplained_lidar_ratio": round(unexplained_ratio, 4),
+        "corridor_frame": "cam_rect_x",
+        "corridor_half_width_m": corridor_half_width_m,
     }
 
 

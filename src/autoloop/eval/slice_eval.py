@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import json
+import random
 from pathlib import Path
 from typing import Any, Literal
 
 from autoloop.config import DatasetConfig
-from autoloop.core.schemas import Box2D, TrackObject
+from autoloop.core.schemas import Box2D, Detection2D, TrackObject
 from autoloop.data.kitti_tracking import parse_kitti_tracking_labels, tag_object_slices
-from autoloop.models.base import Detection2D
 
 _SLICE_NAMES = ("easy", "moderate", "hard", "occluded", "truncated", "far", "small")
 
@@ -344,12 +344,14 @@ def check_regression_gate(
     baseline_report: dict[str, Any],
     candidate_report: dict[str, Any],
     max_easy_map_drop: float = 0.005,
+    max_per_class_map_drop: float = 0.030,
 ) -> dict[str, Any]:
-    """Compare candidate slice metrics against baseline and fail-closed on mismatches."""
+    """Compare candidate slice metrics and per-class floor against baseline (fail-closed)."""
     if baseline_report.get("split") != candidate_report.get("split"):
         return {
             "passed": False,
             "max_easy_map_drop": max_easy_map_drop,
+            "max_per_class_map_drop": max_per_class_map_drop,
             "easy_delta": 0.0,
             "deltas": {},
             "reason": (
@@ -361,6 +363,7 @@ def check_regression_gate(
         return {
             "passed": False,
             "max_easy_map_drop": max_easy_map_drop,
+            "max_per_class_map_drop": max_per_class_map_drop,
             "easy_delta": 0.0,
             "deltas": {},
             "reason": (
@@ -377,6 +380,7 @@ def check_regression_gate(
         return {
             "passed": False,
             "max_easy_map_drop": max_easy_map_drop,
+            "max_per_class_map_drop": max_per_class_map_drop,
             "easy_delta": 0.0,
             "deltas": {},
             "reason": "FAIL: sequences mismatch between baseline and candidate reports",
@@ -389,6 +393,7 @@ def check_regression_gate(
         return {
             "passed": False,
             "max_easy_map_drop": max_easy_map_drop,
+            "max_per_class_map_drop": max_per_class_map_drop,
             "easy_delta": 0.0,
             "deltas": {},
             "reason": "FAIL: dataset_config_sha256 mismatch between reports",
@@ -400,6 +405,7 @@ def check_regression_gate(
         return {
             "passed": False,
             "max_easy_map_drop": max_easy_map_drop,
+            "max_per_class_map_drop": max_per_class_map_drop,
             "easy_delta": 0.0,
             "deltas": {},
             "reason": "FAIL: missing or empty 'easy' slice GT in baseline or candidate report",
@@ -415,16 +421,341 @@ def check_regression_gate(
         deltas[slice_name] = round(c_val - b_val, 4)
 
     easy_delta = deltas["easy"]
-    passed = easy_delta >= -max_easy_map_drop
-    reason = (
-        f"PASS: easy ΔmAP50={easy_delta:+.4f} >= -{max_easy_map_drop:.4f}"
-        if passed
-        else f"FAIL: easy ΔmAP50={easy_delta:+.4f} < -{max_easy_map_drop:.4f}"
-    )
+    if easy_delta < -max_easy_map_drop:
+        return {
+            "passed": False,
+            "max_easy_map_drop": max_easy_map_drop,
+            "max_per_class_map_drop": max_per_class_map_drop,
+            "easy_delta": easy_delta,
+            "deltas": deltas,
+            "reason": f"FAIL: easy ΔmAP50={easy_delta:+.4f} < -{max_easy_map_drop:.4f}",
+        }
+
+    # Per-class regression floor prevents car gains from masking cyclist/pedestrian collapse.
+    base_pc = (baseline_report.get("overall") or {}).get("per_class") or {}
+    cand_pc = (candidate_report.get("overall") or {}).get("per_class") or {}
+    for cls_name, b_metrics in base_pc.items():
+        if int(b_metrics.get("gt_count", 0)) == 0:
+            continue
+        if cls_name not in cand_pc:
+            return {
+                "passed": False,
+                "max_easy_map_drop": max_easy_map_drop,
+                "max_per_class_map_drop": max_per_class_map_drop,
+                "easy_delta": easy_delta,
+                "deltas": deltas,
+                "reason": f"FAIL: baseline class '{cls_name}' missing from candidate per_class",
+            }
+        cls_delta = round(
+            float(cand_pc[cls_name].get("ap50", 0.0)) - float(b_metrics.get("ap50", 0.0)), 4
+        )
+        deltas[f"class_{cls_name}"] = cls_delta
+        if cls_delta < -max_per_class_map_drop:
+            return {
+                "passed": False,
+                "max_easy_map_drop": max_easy_map_drop,
+                "max_per_class_map_drop": max_per_class_map_drop,
+                "easy_delta": easy_delta,
+                "deltas": deltas,
+                "reason": (
+                    f"FAIL: per-class collapse on '{cls_name}': "
+                    f"ΔAP50={cls_delta:+.4f} < -{max_per_class_map_drop:.4f}"
+                ),
+            }
+
     return {
-        "passed": passed,
+        "passed": True,
         "max_easy_map_drop": max_easy_map_drop,
+        "max_per_class_map_drop": max_per_class_map_drop,
         "easy_delta": easy_delta,
         "deltas": deltas,
-        "reason": reason,
+        "reason": f"PASS: easy ΔmAP50={easy_delta:+.4f} >= -{max_easy_map_drop:.4f}",
+    }
+
+
+def _load_gt_and_ignore_for_seqs(
+    root_dir: Path,
+    seq_ids: list[str],
+    dataset_cfg: DatasetConfig,
+) -> tuple[
+    dict[tuple[str, int], list[TrackObject]],
+    dict[tuple[str, int], list[tuple[str, Box2D]]],
+]:
+    label_dir = root_dir / "training" / "label_02"
+    ignore_set = set(dataset_cfg.ignore_classes)
+    gt_map: dict[tuple[str, int], list[TrackObject]] = {}
+    ign_map: dict[tuple[str, int], list[tuple[str, Box2D]]] = {}
+    for seq_id in sorted(set(seq_ids)):
+        lbl_path = label_dir / f"{seq_id}.txt"
+        if not lbl_path.is_file():
+            continue
+        frames, _ = parse_kitti_tracking_labels(lbl_path, dataset_cfg.class_map, ignore_set)
+        for fid, objs in frames.items():
+            gt_map[(seq_id, fid)] = objs
+        raw_ig = _parse_eval_ignore_boxes(lbl_path, dataset_cfg.ignore_eval_map)
+        for fid, entries in raw_ig.items():
+            ign_map[(seq_id, fid)] = entries
+    return gt_map, ign_map
+
+
+def _match_frame_boxes(
+    gts: list[TrackObject],
+    igs: list[tuple[str, Box2D]],
+    dets: list[Detection2D],
+    conf_thresh: float,
+    iou_threshold: float,
+    dataset_cfg: DatasetConfig,
+) -> dict[str, int]:
+    """Greedy class-aware 1-to-1 IoU matching on one frame with ADR-007 ignore masking."""
+    op_dets = sorted(
+        (d for d in dets if d.score >= conf_thresh),
+        key=lambda d: -d.score,
+    )
+    matched_gt: set[int] = set()
+    tp = 0
+    fp = 0
+    for d in op_dets:
+        best_iou = 0.0
+        best_idx = -1
+        for j, g in enumerate(gts):
+            if j in matched_gt or g.canonical_class != d.canonical_class:
+                continue
+            iou = d.box2d.iou(g.box2d)
+            if iou > best_iou:
+                best_iou = iou
+                best_idx = j
+        if best_idx >= 0 and best_iou >= iou_threshold:
+            matched_gt.add(best_idx)
+            tp += 1
+        else:
+            ignored = any(
+                (tgt == "*" and d.box2d.ioa(ib) >= iou_threshold)
+                or (tgt == d.canonical_class and d.box2d.iou(ib) >= iou_threshold)
+                for tgt, ib in igs
+            )
+            if not ignored:
+                fp += 1
+
+    fn = len(gts) - len(matched_gt)
+    crit_fn = 0
+    for j, g in enumerate(gts):
+        if j in matched_gt:
+            continue
+        sl = tag_object_slices(g, dataset_cfg.slices)
+        if sl.difficulty in ("easy", "moderate") or g.canonical_class in ("pedestrian", "cyclist"):
+            crit_fn += 1
+    return {"tp": tp, "fp": fp, "fn": fn, "crit_fn": crit_fn, "err": fp + fn}
+
+
+def calibrate_operating_conf_threshold(
+    root_dir: Path,
+    predictions: dict[tuple[str, int], list[Detection2D]],
+    dataset_cfg: DatasetConfig,
+    split: Literal["val", "golden_test"] = "val",
+    grid: tuple[float, ...] = (0.10, 0.15, 0.20, 0.25, 0.30, 0.35, 0.40, 0.45, 0.50),
+    iou_threshold: float = 0.5,
+) -> dict[str, Any]:
+    """Select operating confidence threshold maximizing Micro Box F1 on ``split``."""
+    seqs = (
+        dataset_cfg.sequence_split.val
+        if split == "val"
+        else dataset_cfg.sequence_split.golden_test
+    )
+    gt_map, ign_map = _load_gt_and_ignore_for_seqs(root_dir, seqs, dataset_cfg)
+    seq_set = set(seqs)
+    eval_keys = sorted(k for k in (set(gt_map.keys()) | set(predictions.keys())) if k[0] in seq_set)
+
+    sweep: list[dict[str, Any]] = []
+    best_thr = grid[0]
+    best_f1 = -1.0
+    for thr in grid:
+        tot_tp = tot_fp = tot_fn = 0
+        for key in eval_keys:
+            counts = _match_frame_boxes(
+                gt_map.get(key, []),
+                ign_map.get(key, []),
+                predictions.get(key, []),
+                conf_thresh=thr,
+                iou_threshold=iou_threshold,
+                dataset_cfg=dataset_cfg,
+            )
+            tot_tp += counts["tp"]
+            tot_fp += counts["fp"]
+            tot_fn += counts["fn"]
+        prec = tot_tp / max(1, tot_tp + tot_fp)
+        rec = tot_tp / max(1, tot_tp + tot_fn)
+        f1 = (2.0 * prec * rec / (prec + rec)) if (prec + rec) > 0.0 else 0.0
+        sweep.append(
+            {
+                "conf_thresh": thr,
+                "micro_box_precision": round(prec, 4),
+                "micro_box_recall": round(rec, 4),
+                "micro_box_f1": round(f1, 4),
+                "tp": tot_tp,
+                "fp": tot_fp,
+                "fn": tot_fn,
+            }
+        )
+        if f1 > best_f1:
+            best_f1 = f1
+            best_thr = thr
+
+    return {
+        "split": split,
+        "iou_threshold": iou_threshold,
+        "frames": len(eval_keys),
+        "best_conf_thresh": best_thr,
+        "best_micro_box_f1": round(best_f1, 4),
+        "sweep": sweep,
+    }
+
+
+def _summarize_ranked_errors(
+    rows: list[dict[str, Any]],
+    ordered_indices: list[int],
+    tot_err: int,
+    tot_crit_fn: int,
+    tot_fp: int,
+) -> dict[str, float]:
+    n = len(rows)
+    out: dict[str, float] = {}
+    for frac, tag in ((0.10, "10"), (0.20, "20")):
+        k = max(1, round(n * frac)) if n > 0 else 0
+        top = [rows[i] for i in ordered_indices[:k]]
+        r_err = sum(r["err"] for r in top) / max(1, tot_err)
+        r_cfn = sum(r["crit_fn"] for r in top) / max(1, tot_crit_fn)
+        r_fp = sum(r["fp"] for r in top) / max(1, tot_fp)
+        out[f"error_recall_at_{tag}"] = round(r_err, 4)
+        out[f"lift_at_{tag}"] = round(r_err / frac, 3)
+        out[f"crit_fn_recall_at_{tag}"] = round(r_cfn, 4)
+        out[f"crit_fn_lift_at_{tag}"] = round(r_cfn / frac, 3)
+        out[f"fp_recall_at_{tag}"] = round(r_fp, 4)
+    return out
+
+
+def _compute_risk_coverage(
+    rows: list[dict[str, Any]],
+    safest_indices: list[int],
+    coverages: tuple[float, ...],
+) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
+    n = len(rows)
+    curve: list[dict[str, Any]] = []
+    best_95: dict[str, Any] | None = None
+    for cov in coverages:
+        k = max(1, round(n * cov)) if n > 0 else 0
+        sub = [rows[i] for i in safest_indices[:k]]
+        tp = sum(r["tp"] for r in sub)
+        fp = sum(r["fp"] for r in sub)
+        fn = sum(r["fn"] for r in sub)
+        prec = tp / max(1, tp + fp)
+        rec = tp / max(1, tp + fn)
+        f1 = (2.0 * prec * rec / (prec + rec)) if (prec + rec) > 0.0 else 0.0
+        entry = {
+            "coverage_pct": round(cov * 100.0, 1),
+            "frames": k,
+            "micro_box_precision": round(prec, 4),
+            "micro_box_recall": round(rec, 4),
+            "micro_box_f1": round(f1, 4),
+            "tp": tp,
+            "fp": fp,
+            "fn": fn,
+        }
+        curve.append(entry)
+        if prec >= 0.95:
+            best_95 = entry
+    return curve, best_95
+
+
+def evaluate_mining_ablation(
+    root_dir: Path,
+    dataset_cfg: DatasetConfig,
+    frame_predictions: dict[tuple[str, int], list[Detection2D]],
+    score_strategies: dict[str, dict[tuple[str, int], float]],
+    conf_thresh: float,
+    split_keys: list[tuple[str, int]],
+    iou_threshold: float = 0.5,
+    random_seeds: tuple[int, ...] = (42, 43, 44, 45, 46),
+    coverages: tuple[float, ...] = (0.10, 0.20, 0.30, 0.40, 0.50, 0.60, 0.70, 0.80, 0.90, 1.00),
+) -> dict[str, Any]:
+    """Benchmark mining strategies by Error Recall@10%/20%, Lift, and Box-level Risk-Coverage."""
+    if not split_keys:
+        raise ValueError("split_keys must not be empty")
+    seqs = sorted({k[0] for k in split_keys})
+    gt_map, ign_map = _load_gt_and_ignore_for_seqs(root_dir, seqs, dataset_cfg)
+
+    rows: list[dict[str, Any]] = []
+    for key in sorted(split_keys):
+        counts = _match_frame_boxes(
+            gt_map.get(key, []),
+            ign_map.get(key, []),
+            frame_predictions.get(key, []),
+            conf_thresh=conf_thresh,
+            iou_threshold=iou_threshold,
+            dataset_cfg=dataset_cfg,
+        )
+        rows.append({"key": key, **counts})
+
+    n = len(rows)
+    tot_tp = sum(r["tp"] for r in rows)
+    tot_fp = sum(r["fp"] for r in rows)
+    tot_fn = sum(r["fn"] for r in rows)
+    tot_crit_fn = sum(r["crit_fn"] for r in rows)
+    tot_err = sum(r["err"] for r in rows)
+
+    strategies_out: dict[str, Any] = {}
+
+    # Multi-seed Random baseline
+    rand_metrics_list: list[dict[str, float]] = []
+    for seed in random_seeds:
+        order = list(range(n))
+        random.Random(seed).shuffle(order)
+        rand_metrics_list.append(
+            _summarize_ranked_errors(rows, order, tot_err, tot_crit_fn, tot_fp)
+        )
+    metric_keys = list(rand_metrics_list[0].keys())
+    rand_avg = {
+        mk: round(sum(m[mk] for m in rand_metrics_list) / len(rand_metrics_list), 4)
+        for mk in metric_keys
+    }
+    strategies_out["random"] = {
+        "seeds": list(random_seeds),
+        **rand_avg,
+    }
+
+    for name, score_map in score_strategies.items():
+        ranked_desc = sorted(
+            range(n),
+            key=lambda i: (-float(score_map.get(rows[i]["key"], 0.0)), rows[i]["key"]),
+        )
+        safest_asc = list(reversed(ranked_desc))
+        metrics = _summarize_ranked_errors(rows, ranked_desc, tot_err, tot_crit_fn, tot_fp)
+        curve, best_95 = _compute_risk_coverage(rows, safest_asc, coverages)
+        strategies_out[name] = {
+            **metrics,
+            "max_coverage_at_box_prec_95": best_95,
+            "risk_coverage": curve,
+        }
+
+    base_prec = tot_tp / max(1, tot_tp + tot_fp)
+    base_rec = tot_tp / max(1, tot_tp + tot_fn)
+    base_f1 = (
+        (2.0 * base_prec * base_rec / (base_prec + base_rec))
+        if (base_prec + base_rec)
+        else 0.0
+    )
+    return {
+        "conf_thresh": conf_thresh,
+        "iou_threshold": iou_threshold,
+        "frames": n,
+        "totals": {
+            "tp": tot_tp,
+            "fp": tot_fp,
+            "fn": tot_fn,
+            "crit_fn": tot_crit_fn,
+            "total_errors": tot_err,
+            "micro_box_precision": round(base_prec, 4),
+            "micro_box_recall": round(base_rec, 4),
+            "micro_box_f1": round(base_f1, 4),
+        },
+        "strategies": strategies_out,
     }

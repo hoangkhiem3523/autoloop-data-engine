@@ -26,7 +26,7 @@ _SRC_DIR = Path(__file__).resolve().parent.parent.parent / "src"
 if _SRC_DIR.is_dir() and str(_SRC_DIR) not in sys.path:
     sys.path.insert(0, str(_SRC_DIR))
 
-from autoloop.core.schemas import Box2D  # noqa: E402
+from autoloop.core.schemas import Box2D, Detection2D  # noqa: E402
 from autoloop.mining.vlm_critic import (  # noqa: E402
     build_vlm_critic_prompt,
     call_openai_compat_vlm,
@@ -69,7 +69,6 @@ def _load_ignore_boxes_map(
             if box.is_valid:
                 out.setdefault((seq_id, fid), []).append(box)
     return out
-from autoloop.models.base import Detection2D  # noqa: E402
 
 
 def _load_completed_keys(jsonl_path: Path) -> set[tuple[str, int]]:

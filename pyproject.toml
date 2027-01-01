@@ -5,14 +5,13 @@ build-backend = "hatchling.build"
 [project]
 name = "autoloop-data-engine"
 version = "0.2.0"
-description = "Closed-Loop Multimodal Data Engine for Autonomous Perception (2D+VLM -> 3D LiDAR-Camera)"
+description = "Cross-Modal Perception Data Curation, Auto-QC & Slice Gate (2D + LiDAR-Depth + Gated VLM)"
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
 authors = [{ name = "Hoang Sy Khiem", email = "hoangsikhiem3523@gmail.com" }]
 dependencies = [
     "numpy>=1.26,<3.0",
-    "scipy>=1.13",
     "pyyaml>=6.0",
     "pydantic>=2.7",
     "typer>=0.12",
@@ -26,14 +25,8 @@ dev = [
     "pytest-cov>=5.0",
     "ruff>=0.6",
 ]
-train = [
+infer = [
     "ultralytics>=8.3",
-    "onnx>=1.16",
-    "onnxruntime>=1.19",
-]
-api = [
-    "fastapi>=0.115",
-    "uvicorn>=0.30",
 ]
 
 [project.scripts]

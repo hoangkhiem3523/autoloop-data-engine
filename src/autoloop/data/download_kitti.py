@@ -1,16 +1,15 @@
-"""Resumable multi-threaded downloader, ABDM CLI integration, and layout verifier for KITTI."""
+"""Resumable multi-threaded HTTP Range downloader and layout verifier for KITTI Tracking."""
 
 from __future__ import annotations
 
 import shutil
-import subprocess
 import threading
 import urllib.error
 import urllib.request
 import zipfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
 from rich.progress import BarColumn, DownloadColumn, Progress, TransferSpeedColumn
 
@@ -31,7 +30,6 @@ ESTIMATED_SIZE_MB: dict[str, str] = {
 }
 
 EXPECTED_TRAIN_SEQUENCES: tuple[str, ...] = tuple(f"{i:04d}" for i in range(21))
-_DEFAULT_ABDM_CLI = Path(r"D:\Apps\Tools\ABDownloadManager\ABDownloadManagerCli.exe")
 
 
 def probe_remote_headers(url: str, timeout: int = 10) -> tuple[int | None, bool]:
@@ -231,60 +229,6 @@ def download_file_parallel(
     return dest
 
 
-def find_abdm_cli(explicit_path: Path | None = None) -> Path | None:
-    """Locate ABDownloadManagerCli executable on the machine."""
-    if explicit_path is not None:
-        return explicit_path if explicit_path.is_file() else None
-    found = shutil.which("ABDownloadManagerCli")
-    if found:
-        return Path(found)
-    if _DEFAULT_ABDM_CLI.is_file():
-        return _DEFAULT_ABDM_CLI
-    return None
-
-
-def build_abdm_add_cmd(
-    cli_path: Path,
-    url: str,
-    folder: Path,
-    filename: str,
-    start: bool = True,
-) -> list[str]:
-    """Build verified ABDownloadManagerCli command to queue and optionally start an HTTP file."""
-    cmd = [
-        str(cli_path),
-        "download",
-        "add",
-        "http",
-        f"--link={url}",
-        f"--folder={folder.resolve()}",
-        f"--name={filename}",
-    ]
-    if start:
-        cmd.append("--start")
-    return cmd
-
-
-def enqueue_abdm_download(
-    cli_path: Path,
-    url: str,
-    folder: Path,
-    filename: str,
-    start: bool = True,
-    timeout: int = 30,
-) -> str:
-    """Queue an HTTP download inside AB Download Manager via its CLI."""
-    folder.mkdir(parents=True, exist_ok=True)
-    cmd = build_abdm_add_cmd(cli_path, url=url, folder=folder, filename=filename, start=start)
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
-    if proc.returncode != 0:
-        detail = (proc.stderr or proc.stdout or "").strip()
-        raise RuntimeError(
-            f"ABDownloadManagerCli failed (exit {proc.returncode}) for {filename}: {detail}"
-        )
-    return (proc.stdout or "").strip()
-
-
 def extract_kitti_archives(root_dir: Path, components: list[str]) -> list[dict[str, Any]]:
     """Extract already-downloaded KITTI Tracking ZIP archives from _archives/ into root_dir."""
     archive_dir = root_dir / "_archives"
@@ -335,12 +279,10 @@ def download_kitti_tracking(
     extract: bool = False,
     dry_run: bool = True,
     probe_remote: bool = False,
-    backend: Literal["python", "abdm"] = "python",
     connections: int = 8,
-    abdm_cli: Path | None = None,
     extract_only: bool = False,
 ) -> list[dict[str, Any]]:
-    """Plan, download (parallel Python Range or ABDM), or extract KITTI Tracking archives."""
+    """Plan, download (parallel HTTP Range), or extract KITTI Tracking archives."""
     selected = components or list(KITTI_TRACKING_URLS.keys())
     unknown = [c for c in selected if c not in KITTI_TRACKING_URLS]
     if unknown:
@@ -350,14 +292,6 @@ def download_kitti_tracking(
 
     if extract_only:
         return extract_kitti_archives(root_dir, selected)
-
-    cli_path: Path | None = None
-    if backend == "abdm" and not dry_run:
-        cli_path = find_abdm_cli(abdm_cli)
-        if cli_path is None:
-            raise FileNotFoundError(
-                "ABDownloadManagerCli not found. Pass --abdm-cli or use --backend python."
-            )
 
     results: list[dict[str, Any]] = []
     archive_dir = root_dir / "_archives"
@@ -375,17 +309,12 @@ def download_kitti_tracking(
             "status": "planned" if dry_run else "pending",
         }
         if not dry_run:
-            if backend == "abdm":
-                assert cli_path is not None
-                enqueue_abdm_download(cli_path, url=url, folder=archive_dir, filename=filename)
-                entry["status"] = "queued_in_abdm"
-            else:
-                download_file_parallel(url, dest, connections=connections)
-                entry["status"] = "downloaded"
-                if extract:
-                    with zipfile.ZipFile(dest, "r") as zf:
-                        zf.extractall(root_dir)
-                    entry["status"] = "extracted"
+            download_file_parallel(url, dest, connections=connections)
+            entry["status"] = "downloaded"
+            if extract:
+                with zipfile.ZipFile(dest, "r") as zf:
+                    zf.extractall(root_dir)
+                entry["status"] = "extracted"
         results.append(entry)
     return results
 

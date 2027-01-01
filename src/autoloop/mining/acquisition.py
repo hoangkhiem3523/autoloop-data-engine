@@ -6,7 +6,7 @@ import math
 from typing import Any
 
 from autoloop.config import ActiveLearningConfig, DatasetConfig, compute_dict_sha256
-from autoloop.models.base import CriticFeedback
+from autoloop.core.schemas import CriticFeedback
 
 
 def select_active_learning_batch(
@@ -91,7 +91,6 @@ def select_active_learning_batch(
     candidates.sort(key=lambda r: (-r["composite_score"], r["seq_id"], r["frame_id"]))
 
     chosen: list[dict[str, Any]] = []
-    leftover: list[dict[str, Any]] = []
     chosen_by_seq: dict[str, list[int]] = {}
     # Seed stride spacing from already_selected so Round 2+ avoids adjacent frames (RT-14)
     for ex_seq, ex_fid in excluded:
@@ -105,14 +104,6 @@ def select_active_learning_batch(
         if all(abs(cand["frame_id"] - prev_fid) >= min_stride for prev_fid in seq_fids):
             chosen.append(cand)
             seq_fids.append(cand["frame_id"])
-        else:
-            leftover.append(cand)
-
-    if len(chosen) < cap:
-        for cand in leftover:
-            if len(chosen) >= cap:
-                break
-            chosen.append(cand)
 
     selection_keys: dict[str, list[int]] = {}
     for item in chosen:
@@ -126,6 +117,7 @@ def select_active_learning_batch(
         "selected_count": len(chosen),
         "target_k": target_k,
         "temporal_min_stride_frames": min_stride,
+        "stride_enforced": True,
         "vlm_savings_pct": stage1_output.get("estimated_vlm_savings_pct", 0.0),
         "selection_sha256": compute_dict_sha256(selection_keys),
         "selected_frames": selection_keys,

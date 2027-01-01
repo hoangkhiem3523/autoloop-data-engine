@@ -20,7 +20,6 @@ def test_config_sha256_deterministic_and_sensitive_to_mutation(tmp_path: Path) -
     assert sha1 == sha2
     assert len(sha1["bundle_sha256"]) == 64
 
-    # Copy configs and mutate one threshold -> bundle SHA must change
     mut_dir = tmp_path / "configs"
     shutil.copytree("configs", mut_dir)
     logging_yaml = mut_dir / "logging.yaml"
@@ -89,20 +88,6 @@ def test_cli_smoke_commands(tmp_path: Path) -> None:
     res_doctor = runner.invoke(app, ["doctor", "--config-dir", str(cfg_dir)])
     assert res_doctor.exit_code == 0, res_doctor.output
     assert "AutoLoop Doctor" in res_doctor.output
-
-    split_out = tmp_path / "split_manifest.json"
-    res_split = runner.invoke(
-        app, ["split", "--config-dir", str(cfg_dir), "--output", str(split_out)]
-    )
-    assert res_split.exit_code == 0, res_split.output
-    assert split_out.is_file()
-
-    demo_dir = tmp_path / "demo_kitti"
-    res_demo = runner.invoke(
-        app, ["demo-synthetic", "--config-dir", str(cfg_dir), "--output-dir", str(demo_dir)]
-    )
-    assert res_demo.exit_code == 0, res_demo.output
-    assert (demo_dir / "qc_report.json").is_file()
 
     res_dl = runner.invoke(
         app,

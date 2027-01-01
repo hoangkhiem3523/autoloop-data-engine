@@ -13,8 +13,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Literal
 
-from autoloop.core.schemas import Box2D
-from autoloop.models.base import CriticFeedback, Detection2D
+from autoloop.core.schemas import Box2D, CriticFeedback, Detection2D
 
 _CODE_FENCE_RE = re.compile(r"```(?:json)?\s*(.*?)\s*```", re.DOTALL | re.IGNORECASE)
 

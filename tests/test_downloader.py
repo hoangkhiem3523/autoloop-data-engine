@@ -12,7 +12,6 @@ from pathlib import Path
 
 from autoloop.data.download_kitti import (
     KITTI_TRACKING_URLS,
-    build_abdm_add_cmd,
     download_file_parallel,
     extract_kitti_archives,
 )
@@ -81,23 +80,6 @@ def test_download_file_parallel_integrity_and_cleanup(tmp_path: Path) -> None:
     assert hashlib.sha256(actual).hexdigest() == expected_sha
     leftover_parts = list(dest.parent.glob("*.part.*"))
     assert leftover_parts == []
-
-
-def test_build_abdm_add_cmd_format(tmp_path: Path) -> None:
-    cli = Path(r"D:\Apps\Tools\ABDownloadManager\ABDownloadManagerCli.exe")
-    url = KITTI_TRACKING_URLS["image_2"]
-    folder = tmp_path / "_archives"
-    cmd = build_abdm_add_cmd(cli, url=url, folder=folder, filename="data_tracking_image_2.zip")
-    assert cmd[:4] == [str(cli), "download", "add", "http"]
-    assert f"--link={url}" in cmd
-    assert f"--folder={folder.resolve()}" in cmd
-    assert "--name=data_tracking_image_2.zip" in cmd
-    assert "--start" in cmd
-
-    cmd_paused = build_abdm_add_cmd(
-        cli, url=url, folder=folder, filename="data_tracking_image_2.zip", start=False
-    )
-    assert "--start" not in cmd_paused
 
 
 def test_extract_kitti_archives_and_missing_status(tmp_path: Path) -> None:
