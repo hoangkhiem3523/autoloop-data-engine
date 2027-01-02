@@ -87,7 +87,7 @@ def test_cli_smoke_commands(tmp_path: Path) -> None:
 
     res_doctor = runner.invoke(app, ["doctor", "--config-dir", str(cfg_dir)])
     assert res_doctor.exit_code == 0, res_doctor.output
-    assert "AutoLoop Doctor" in res_doctor.output
+    assert "AutoLoop 3D Doctor" in res_doctor.output
 
     res_dl = runner.invoke(
         app,

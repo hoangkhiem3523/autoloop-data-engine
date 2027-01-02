@@ -1,0 +1,80 @@
+# 3D Point-Cloud Post-Prelabel Refinement, Track Auto-QC & Missing-ID Configuration
+seed: 42
+
+# Module 1: 4D Offboard Prelabel Refiner (runs before CVAT 3D import)
+refiner:
+  dt_sec: 0.1
+  rts_process_noise: 1.5
+  rts_meas_noise: 0.25
+  yaw_smooth_window: 5
+  heading_min_speed_mps: 1.2
+  size_lock_top_density_frac: 0.45
+  max_stitch_gap_frames: 10
+  stitch_max_dist_m: 2.8
+  stitch_max_size_diff_ratio: 0.35
+  gap_fill_max_bev_iou: 0.25
+  min_track_pts_to_keep: 2.0
+  ghost_max_range_m: 42.0
+  multisweep_window_radius: 5
+
+# Module 2A: Track-Centric Auto-QC Triage (AUTO_OK vs REVIEW_TRACK for CVAT)
+triage:
+  max_bev_overlap_iou: 0.25
+  near_range_m: 35.0
+  min_box_lidar_pts_near: 5
+  max_roof_gap_m: 0.38
+  max_halo_spill_ratio: 0.45
+  halo_margin_m: 0.75
+  max_frame_jump_m: 4.5
+  max_yaw_jump_rad: 0.85
+  auto_ok_risk_threshold: 0.22
+
+# Module 2B: 4D Multi-Frame Missing-ID Cluster Detector (Velodyne frame: +X fwd, +Y left, +Z up)
+missing_id:
+  roi_x_velo_m: [3.0, 42.0]
+  roi_y_velo_m: [-9.0, 9.0]
+  roi_z_velo_m: [-2.5, 4.5]
+  ground_grid_m: 2.0
+  ground_height_margin_m: 0.28
+  overhead_min_height_m: 2.65
+  overhead_max_pts: 5
+  box_exclusion_margin_m: 0.40
+  cluster_cell_size_m: 0.50
+  min_cluster_pts: 15
+  min_static_car_pts: 35
+  min_moving_disp_m: 1.0
+  min_cluster_extent_m: [0.45, 0.40, 0.70]
+  max_cluster_extent_m: [6.5, 3.0, 2.6]
+  min_persistence_frames: 5
+  max_assoc_gap_frames: 2
+  assoc_max_dist_m: 2.2
+
+# Module 3: 3D / BEV Slice Regression Gate (fail-closed)
+regression_gate:
+  max_easy_map_drop: 0.005
+  max_per_class_map_drop: 0.030
+
+# Research Module: RaySym-4D Occlusion Recovery on Frozen Pretrained PointPillars
+# Zero-leakage KITTI Tracking sequences verified against avg-kitti devkit_object train split:
+#   val (calibration):  0004, 0017 (459 fr, 1,918 GT, 856 occluded)
+#   test (unseen):      0002, 0007, 0009, 0015 (2,212 fr, 9,304 GT, 4,760 occluded)
+raysym_4d:
+  tau_low: 0.06
+  tau_high: 0.40
+  tau_free_space: 0.45
+  tau_shadow: 0.18
+  tau_requery: 0.50
+  min_score_gain: 0.12
+  ray_az_res_deg: 0.25
+  ray_el_res_deg: 0.45
+  ray_margin_m: 0.40
+  sweep_window_radius: 8
+  max_added_pts_per_obj: 96
+  voxel_dedup_m: 0.08
+  min_type_b_frames: 3
+  assoc_max_dist_m: 2.6
+  max_gap_frames: 10
+  requery_match_bev_iou: 0.35
+  enable_symmetry: true
+  research_val_seqs: ["0004", "0017"]
+  research_test_seqs: ["0002", "0007", "0009", "0015"]

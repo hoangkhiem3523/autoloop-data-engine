@@ -1,66 +1,58 @@
-# Experiment Results — Single Source of Truth
+# Experiment Results — `RaySym-4D` on Real Frozen `PointPillars` (`v2.1 Research`)
 
-> Every metric below comes verbatim from code executed on real public **KITTI Tracking** (`21` seqs, `8,008` frames, `44,009` canonical objects; strictly disjoint split `13 train_pool / 4 val / 4 golden_test`). No simulated or placeholder numbers. Full prior Stage 1 fine-tuning / ONNX / `nuScenes` / 4D Offboard history is preserved on git branch `archive/v0.2-full`.
+> **Zero synthetic noise.** Every metric below comes verbatim from `autoloop ablate-raysym4d` running on real public **KITTI Tracking** Velodyne HDL-64E `.bin` point clouds, OxTS GPS/IMU poses, and real outputs of the official pretrained **`zhulf0804/PointPillars`** (`epoch_160.pth`, `strict=True`, `fp16 autocast`, `< 460 MB` VRAM on RTX 3050 Laptop).
 
-## Locked Baseline & Val Calibration (Zero Leakage)
-- **Frozen detector (no new training):** `seed10` `YOLO11s` (`640px`, trained on `455` frames = `10%` of `train_pool`).
-- **`val` operating threshold calibration (`1,729` frames, `ADR-007` `DontCare` IoA / `Person` IoU ignore):**
-  - Grid `[0.10..0.50]` maximizing Micro Box F1 → **`conf_thresh = 0.20`** (`Micro Box F1 = 0.6283`, `Prec = 0.7013`, `Rec = 0.5690`).
-- **Lateral LiDAR corridor frame check (`cam_rect`):**
-  - Transformed from Velodyne (`+X` fwd, `+Y` left, `+Z` up) to KITTI rectified camera `cam_rect` (`+X` right, `+Y` down, `+Z` fwd).
-  - Driving corridor applied on **`|x_cam| <= 4.5 m`** (equivalent to `|y_velo| <= 4.5 m`), `z_cam ∈ [3.0, 35.0] m`, `y_cam ∈ [-1.0, 1.35] m`, `0.5 m` BEV cells with `>= 5` points.
-- **`val` LiDAR weight check (`1,729` frames, `conf = 0.20`):**
-  - Old buggy LiDAR anomaly (before corridor & operating-conf fix) scored `0.55×` Lift on unseen pool.
-  - Fixed `cam_rect` corridor LiDAR alone jumped to **`1.83×` Lift** (`18.28%` `Err@10%`) on `val`.
-  - Locked `configs/active_learning.yaml`: `scoring_weights: {uncertainty: 0.60, lidar_depth_anomaly: 0.10, vlm_disagreement: 0.30}` (Stage 1 effective `w_lidar = 0.143`; on `val`, `Err@10% = 22.75%` vs `2D only 23.04%`, `CritFN@10%` rose `19.95% → 20.41%`).
+## 1. Zero-Leakage Experimental Protocol (Verified Against Official KITTI Mapping)
+Cross-referencing official `avg-kitti/devkit_object.zip` (`mapping/train_mapping.txt` + `mapping/train_rand.txt`) with `PointPillars` `ImageSets/train.txt` (`3,712` frames) proves that **15 of 21** KITTI Tracking sequences overlap raw drives used to train KITTI Object 3D detectors (`0000, 0001, 0003, 0005, 0006, 0008, 0010, 0011, 0012, 0013, 0014, 0016, 0018, 0019, 0020`).
+
+Only **6 sequences (`2,671` frames, `11,222` 3D GT objects, `5,616` occluded)** have **0.0% training overlap**:
+- **`research_val` (calibration only):** `0004, 0017` — `459` frames, `1,918` GT (`910` cars, `539` occluded cars, `74` heavily occluded cars).
+- **`research_test` (strictly locked unseen evaluation):** `0002, 0007, 0009, 0015` — `2,212` frames, `9,304` GT (`7,664` cars, `3,885` occluded cars, `1,548` heavily occluded cars).
+
+### Locked Config (`configs/prelabel_3d.yaml`, calibrated strictly on `research_val`)
+`tau_low = 0.06` · `tau_high = 0.40` · `tau_free_space = 0.45` · `tau_shadow = 0.18` · `tau_requery = 0.50` · `min_score_gain = 0.12` · `sweep_window_radius = 8` · `max_added_pts_per_obj = 96`.
 
 ---
 
-## 4-Rung Cross-Modal Mining Ablation (`4,099` Unseen `train_pool` Frames, `conf = 0.20`)
+## 2. 6-Mode Ablation on `research_val` (`0004, 0017` — `459` fr, Calibration Split)
 
-*(Excludes the `455` `seed10` train frames. Totals: `TP = 16,933`, `FP = 1,887`, `FN = 2,958`, `Crit-FN = 1,147`, `Total Errors = 4,845`; baseline `Box Prec = 89.97%`, `Box Rec = 85.13%`, `Box F1 = 87.48%`. `Random` averaged over 5 seeds `42..46`. Existing Colab `Qwen2.5-VL-7B` 4-bit output `vlm_critic_7b.jsonl` covers `1,252 / 4,099` unseen frames — `0` new GPU runs.)*
-
-| Rung / Strategy | Err@10% (Lift) | Err@20% (Lift) | Crit-FN@10% (Lift) | Crit-FN@20% | FP@10% | FP@20% | Max Cov @ Box Prec ≥ 95% |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| `Random` (5-seed avg) | `9.99%` (`1.00×`) | `20.06%` (`1.00×`) | `9.85%` (`0.99×`) | `20.52%` | `10.20%` | `20.15%` | N/A (`89.97%` base) |
-| **`2D Summed Entropy`** (VRU-weighted) | **`29.62%` (`2.96×`)** | **`51.19%` (`2.56×`)** | **`31.65%` (`3.17×`)** | `46.29%` | **`33.28%`** | **`54.05%`** | `40%` (`P=95.64%`, `R=87.68%`, `F1=91.49%`) |
-| `2D + Fixed LiDAR Corridor` | `29.02%` (`2.90×`) | `51.17%` (`2.56×`) | `31.30%` (`3.13×`) | `48.91%` | `31.48%` | `53.52%` | `40%` (`P=95.17%`, `R=88.11%`, `F1=91.51%`) |
-| `+ Gated VLM-7B` (`w_vlm=0.30`) | `26.42%` (`2.64×`) | `47.68%` (`2.38×`) | `29.03%` (`2.90×`) | **`50.74%`** | `25.60%` | `45.73%` | `40%` (`P=95.48%`, `R=89.06%`, `F1=92.16%`) |
-
-### Apples-to-Apples Check on the `1,252` VLM-Evaluated Hard Subset (`conf = 0.20`)
-
-*(Totals: `TP = 6,951`, `FP = 891`, `FN = 1,707`, `Crit-FN = 654`, `Total Errors = 2,598`; `Box Prec = 88.64%`, `Box Rec = 80.28%`.)*
-
-| Strategy | Err@10% (Lift) | Err@20% (Lift) | Crit-FN@10% | FP@10% |
-| :--- | :---: | :---: | :---: | :---: |
-| `Random` (5-seed avg) | `9.58%` (`0.96×`) | `19.23%` (`0.96×`) | `11.13%` | `8.93%` |
-| `2D Summed Entropy` | `18.05%` (`1.80×`) | `35.10%` (`1.75×`) | `25.99%` | **`22.78%`** |
-| `LiDAR Corridor` only (`|x_cam| <= 4.5m`) | `14.86%` (`1.49×`) | `27.44%` (`1.37×`) | `20.80%` | `18.29%` |
-| **`2D + Fixed LiDAR Corridor`** | **`18.75%` (`1.88×`)** | **`35.53%` (`1.78×`)** | **`29.82%`** | `22.45%` |
-| `Qwen2.5-VL-7B` Disagree only | `10.47%` (`1.05×`) | `16.28%` (`0.81×`) | `3.52%` | `13.02%` |
-| `2D + LiDAR + VLM-7B` (`w_vlm=0.30`) | `14.86%` (`1.49×`) | `30.60%` (`1.53×`) | `8.87%` | `16.05%` |
+| Method | 3-Class `mAP_3D` | `Car 3D AP@0.7` | `Car BEV AP@0.7` | `Occ Car BEV AP@0.7` | `Car BEV@0.5` F1 (P / R) | `Occ Car R` | `H.Occ Car R` | Rescued `A / B` | Free-Space Rejected |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `raw_high` (`score >= 0.40`) | `0.2631` | `0.5117` | `0.6803` | `0.6284` | **`0.8696`** (`0.8744 / 0.8648`) | `78.29%` | `52.70%` | `0 / 0` | `0` |
+| `raw_low` (`score >= 0.06`) | `0.2766` | `0.5189` | `0.6985` | `0.6534` | `0.5346` (`0.3764 / 0.9220`) | `87.20%` | `74.32%` | `0 / 0` | `0` |
+| `ctrl_rts` (classical offline) | **`0.2820`** | `0.5227` | `0.7005` | `0.6529` | `0.8621` (`0.8301 / 0.8967`) | `82.75%` | `60.81%` | `550 / 0` | `0` |
+| `ego_only_requery` (smeared) | `0.2645` | `0.5136` | `0.6835` | `0.6331` | `0.8431` (`0.8145 / 0.8736`) | `79.41%` | `58.11%` | `429 / 193` | `0` |
+| `raysym_nosym` (Ray + De-Smear) | `0.2719` | **`0.5241`** | `0.7052` | `0.6636` | `0.8560` (`0.8046 / 0.9143`) | `85.90%` | **`70.27%`** | `622 / 140` | `654` |
+| **`raysym_full` (+ Gated Sym.)** | `0.2723` | `0.5238` | **`0.7054`** | **`0.6641`** | `0.8355` (`0.7685 / 0.9154`) | **`86.09%`** | **`70.27%`** | `653 / 161` | **`654`** |
 
 ---
 
-## Risk–Coverage Table (`4,099` Unseen Frames, Fixed `conf_thresh = 0.20`)
+## 3. Single Unseen Pass on `research_test` (`0002, 0007, 0009, 0015` — `2,212` fr, Locked Config)
 
-*(Sorted safest → riskiest; Micro Box-level Precision/Recall/F1 with `ADR-007` ignore masking.)*
+*(Peak VRAM `456 MB`, runtime `638.8s` total across all 6 modes on RTX 3050 Laptop.)*
 
-| Coverage | Frames | `2D + LiDAR` Prec / Rec / F1 | `2D + LiDAR + VLM-7B` Prec / Rec / F1 |
-| :---: | :---: | :---: | :---: |
-| `10%` | `410` | `100.00% / 91.86% / 95.76%` | `100.00% / 95.24% / 97.56%` |
-| `20%` | `820` | `98.90% / 92.44% / 95.56%` | `98.98% / 92.21% / 95.47%` |
-| `30%` | `1,230` | `97.05% / 88.75% / 92.72%` | `97.06% / 88.27% / 92.46%` |
-| **`40%`** | **`1,640`** | **`95.17% / 88.11% / 91.51%`** | **`95.48% / 89.06% / 92.16%`** |
-| `50%` | `2,050` | `94.27% / 88.35% / 91.21%` | `94.26% / 89.39% / 91.76%` |
-| `60%` | `2,459` | `93.77% / 88.76% / 91.20%` | `93.68% / 88.66% / 91.10%` |
-| `80%` | `3,279` | `92.06% / 87.23% / 89.58%` | `91.48% / 87.92% / 89.66%` |
-| `100%` | `4,099` | `89.97% / 85.13% / 87.48%` | `89.97% / 85.13% / 87.48%` |
+| Method | 3-Class `mAP_3D` | `Car 3D AP@0.7` | `Car BEV AP@0.7` | `Occ Car BEV AP@0.7` | `Car BEV@0.5` F1 (P / R) | `Occ Car R` | `H.Occ Car R` | Rescued `A / B` | Free-Space Rejected |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `raw_high` (`score >= 0.40`) | `0.4881` | `0.7008` | `0.8029` | `0.7178` | `0.8855` (`0.9171 / 0.8559`) | `79.61%` | `68.28%` | `0 / 0` | `0` |
+| `raw_low` (`score >= 0.06`) | `0.4966` | `0.7142` | `0.8310` | `0.7529` | `0.7028` (`0.5741 / 0.9059`) | `86.20%` | `76.49%` | `0 / 0` | `0` |
+| **`ctrl_rts` (classical offline)** | **`0.5042`** | **`0.7207`** | **`0.8336`** | **`0.7611`** | **`0.8940`** (`0.8898 / 0.8984`) | **`85.95%`** | **`75.78%`** | `2,223 / 0` | `0` |
+| `ego_only_requery` (smeared) | `0.4923` | `0.7109` | `0.8169` | `0.7391` | `0.8642` (`0.8540 / 0.8746`) | `82.70%` | `72.29%` | `1,845 / 512` | `0` |
+| `raysym_nosym` (Ray + De-Smear) | `0.4956` | `0.7127` | `0.8206` | `0.7436` | `0.8680` (`0.8513 / 0.8853`) | `83.96%` | `73.51%` | `2,073 / 484` | `1,849` |
+| **`raysym_full` (+ Gated Sym.)** | `0.4962` | `0.7146` | `0.8227` | `0.7471` | `0.8651` (`0.8439 / 0.8874`) | `84.35%` | `75.58%` | `2,169 / 506` | **`1,849`** |
+
+### End-to-End CVAT Datumaro 3D Export Check
+- Sequence `0002` exported to `logs/runs/cvat_raysym4d_0002/annotations/default.json` (`920.1 KB`, `233` frames, `159` Type-A + `42` Type-B rescued, `81` free-space ghosts rejected).
 
 ---
 
-## Honest Engineering Takeaways & Limitations
-1. **Biggest Real Gain Came From Fixing Uncertainty & LiDAR Geometry:** Switching `top3_mean` → VRU-weighted summed binary entropy lifted `Err@10%` to **`2.96×` Random** (`29.62%`) and `Err@20%` to **`51.19%`**. Fixing LiDAR (`operating_conf_threshold=0.20` + `cam_rect` `|x_cam| <= 4.5 m` corridor) flipped LiDAR from **`0.55×` (worse than random)** to **`1.83×` on `val`** and improved `2D + LiDAR` over `2D only` on the `1,252` hard subset (`Err@10% 18.05% → 18.75%`, **`CritFN@10% 25.99% → 29.82%`**).
-2. **40% Auto-Approve At ≥95% Box Precision:** At `val`-locked `conf_thresh = 0.20`, both `2D + LiDAR` and `2D + LiDAR + VLM-7B` safely auto-approve **`40%` of unseen frames (`1,640 / 4,099`)** at **Micro Box Precision `≥ 95.17%`** while raising **Box Recall (`85.13% → 88.11–89.06%`)** and **Box F1 (`87.48% → 91.51–92.16%`)**.
-3. **Why Zero-Shot `Qwen2.5-VL-7B` (4-bit) Hurt Top-10% Error Recall:** `vlm_critic_7b.jsonl` was generated earlier against the unfixed gate and contains zero-shot 4-bit box noise (`10.47%` `Err@10%` standalone, `3.52%` `CritFN@10%`), so weighting it at `w_vlm = 0.30` drags `Err@10%` down from `29.02%` to `26.42%` (and `18.75% → 14.86%` on the `1,252` subset). In contrast, it raises `CritFN@20%` (`48.91% → 50.74%`) and `Cov=40%` F1 (`91.51% → 92.16%`). Re-running VLM against the new gate or lowering `w_vlm` is left as future work — reported honestly as measured.
-4. **Strict Temporal Stride Enforced:** `logs/runs/mining_queue_fixed.json` returned `283` stride-compliant frames (`min_stride = 5`, **`0` violations**) out of `target_k = 456` with `70.0%` VLM gating savings.
+## 4. Honest Scientific Findings & Negative Result Analysis
+1. **Within Counterfactual Re-Querying, Every `RaySym-4D` Component Transfers Cleanly to Unseen `research_test`:**
+   - `ego_only_requery` → **`raysym_nosym` (+ Ray-Carving + Canonical Velocity De-Smearing):** raises `Car 3D AP` (`0.7109 → 0.7127`), `Car BEV AP` (`0.8169 → 0.8206`), `Occ BEV AP` (`0.7391 → 0.7436`), `BEV@0.5 F1` (`0.8642 → 0.8680`), `Occ R` (`82.70% → 83.96%`), `H.Occ R` (`72.29% → 73.51%`), while **cutting candidate re-queries by `28.6%` (`29,704 → 21,208`)** and **rejecting `1,849` free-space ghosts**.
+   - `raysym_nosym` → **`raysym_full` (+ Asymmetry/Heading-Gated Bilateral Symmetry):** lifts `Car 3D AP` (`0.7127 → 0.7146`), `Car BEV AP` (`0.8206 → 0.8227`), `Occ BEV AP` (`0.7436 → 0.7471`), `Occ R` (`83.96% → 84.35%`), and **`H.Occ R` (`73.51% → 75.58%`, `+2.07%`)**.
+   - Compared directly to the **frozen single-frame detector (`raw_high`)**, `raysym_full` delivers **`+0.0138` `Car 3D AP@0.7`**, **`+0.0198` `Car BEV AP@0.7`**, **`+0.0293` `Occ Car BEV AP@0.7`**, **`+4.74%` `Occ Recall`**, and **`+7.30%` `H.Occ Recall`**.
+2. **Naive Symmetry vs. Gated Symmetry (Critical `research_val` Lesson):** Before adding `canonical_class == "car"`, heading reliability, and `>= 75%` lateral-imbalance gating, naive bilateral mirroring *dropped* `val` `Car BEV AP@0.7` from `0.7051 → 0.6603` by turning asymmetric bushes/pedestrians into car-shaped clusters. Adding the three physical gates flipped symmetry from **`-0.0448` to `+0.0002` on `val`** and **`+0.0021` `BEV AP` / `+2.07%` `H.Occ R` on unseen `research_test`**.
+3. **Honest Negative Result — Strong Classical `ctrl_rts` Beat Counterfactual Re-Query on Unseen `research_test`:**
+   - Despite winning on `research_val` (`Car 3D AP 0.5241` vs `0.5227`, `Car BEV AP 0.7054` vs `0.7005`, `H.Occ R 70.27%` vs `60.81%`), **`ctrl_rts` beat `raysym_full` on unseen `research_test`** (`Car 3D AP 0.7207 vs 0.7146`, `Car BEV AP 0.8336 vs 0.8227`, `BEV@0.5 F1 0.8940 vs 0.8651`, `Occ R 85.95% vs 84.35%`) while running in `9.7s` (no GPU re-query).
+   - **Root cause:** (a) `506` `Type-B` sub-threshold rescues added borderline FPs on static roadside clutter (`P: 0.8898 → 0.8439`), and (b) injecting 96 dense canonical multi-sweep points into a **frozen single-frame `PointPillars`** trained strictly on sparse 1-sweep returns induces distribution shift.
+   - **Next Genuine Research Direction:** Replace frozen single-frame re-query with a **lightweight multi-sweep object-centric refiner (`DetZero` / `LabelFormer`-style)** trained directly on canonical multi-sweep real `PointPillars` tracks, or hybridize `ctrl_rts` (Type-A) with motion-verified `Type-B` ray-carved candidates.
+4. **Archived Prior Benchmarks:** Synthetic-corruption `v2.0` and 2D curation `v1.0` results remain safely preserved in git history (`archive/v1.0-2d-curation`, `archive/v0.2-full`, tag `v1.0.0`).

@@ -1,57 +1,44 @@
-# AutoLoop QC Guideline (v1.0)
+# AutoLoop 3D Point-Cloud & CVAT Multi-Frame QC Guideline (`v2.1`)
 
-> **Single Source of Truth** for both human reviewers in **Control Tower View `06 Review Gate`** and automated **VLM Critics** (`src/autoloop/mining/vlm_critic.py`). Strictly aligned with [`configs/dataset.yaml`](../configs/dataset.yaml), [`docs/data_contract.md`](data_contract.md), and `ADR-007` / `ADR-008`.
+> Practical quality specification for reviewing refined 3D prelabels, `REVIEW_TRACK` flags, and `MISSING_DRAFT` proposals inside **CVAT 3D** (`annotations/default.json` Datumaro 3D 1.0). Strictly aligned with [`configs/dataset.yaml`](../configs/dataset.yaml), [`configs/prelabel_3d.yaml`](../configs/prelabel_3d.yaml), and [`docs/data_contract.md`](data_contract.md).
 
 ---
 
-## 1. Taxonomy (Stage 1 — KITTI Tracking)
+## 1. Canonical 3D Taxonomy (KITTI Tracking)
 
-### A. Canonical Classes (Must Be Labeled Accurately)
-| Class ID | Label | Raw KITTI Types | Annotation Rule |
+### A. Labeled Classes
+| Class ID | Label | Raw KITTI Types | 3D Cuboid Rule |
 | :---: | :--- | :--- | :--- |
-| `0` | **`car`** | `Car`, `Van` | Sedans, SUVs, MPVs, small vans, and pickup trucks. Box tightly covers the visible vehicle body. |
-| `1` | **`pedestrian`** | `Pedestrian`, `Person_sitting` | Standing, walking, or seated people near the roadway. Box covers head to feet including close bags/backpacks. |
-| `2` | **`cyclist`** | `Cyclist` | **Must have a rider actively on/operating the cycle.** Use **one combined box** enclosing both rider and bicycle/two-wheeler. |
+| `0` | **`car`** | `Car`, `Van` | Sedans, SUVs, MPVs, pickups, small vans. Cuboid tightly wraps visible + inferred full vehicle body with rigid constant `(l, w, h)` across the track. |
+| `1` | **`pedestrian`** | `Pedestrian`, `Person_sitting` | Standing, walking, or seated people near the roadway. Cuboid bottom sits on ground surface, top tightly fits head/shoulders. |
+| `2` | **`cyclist`** | `Cyclist` | **Must have an active rider.** Single combined 3D cuboid enclosing both rider and bicycle/two-wheeler. |
 
-### B. Ignored Classes (`ignore_classes` — Normal If Unboxed)
-| Raw Type | Meaning | QC Treatment |
-| :--- | :--- | :--- |
-| **`DontCare`** | Distant horizon regions (`< 25 px`), severe occlusion, or unlabeled KITTI regions. | **Normal** — Eval applies IoA ignore masking (`ADR-007`). |
-| **`Truck`** | Heavy box trucks, semis, trailers. | **Normal** — Outside Stage 1 3-class taxonomy. |
-| **`Tram`** | Trams / streetcars. | **Normal** — Outside Stage 1 3-class taxonomy. |
-| **`Misc`** | Unusual trailers or specialty vehicles. | **Normal** — Outside Stage 1 3-class taxonomy. |
-| **`Person`** | Separate KITTI Tracking `Person` category (`ADR-007`). | **Normal** — Ignored in both train and eval. |
-
-> **Important:** Parked bicycles/scooters **without a rider** are **not** `cyclist` and should remain unboxed. *(Stage 1.1 SEA `visaitech` / `nuScenes` adapters map expanded `two_wheeler` / `truck_bus` categories explicitly.)*
+### B. Ignored Classes (`ignore_classes` — Leave Unboxed)
+- **`DontCare`**: Distant horizon regions (`< 25 px`), severe unlabeled crowd areas.
+- **`Truck` / `Tram` / `Misc` / `Person`**: Outside the 3-class canonical taxonomy (eval masks `DontCare` by 2D IoA and `Person` by 3D/2D IoU so valid objects are not penalized as FPs).
+- **Parked bicycles/scooters without a rider** are **not** `cyclist` and should remain unboxed.
 
 ---
 
-## 2. Eight Canonical Edge Cases
+## 2. CVAT 3D Multi-Frame Review Workflow (`autoloop refine-3d`)
 
-| # | Situation | Check | Verdict |
-| :-: | :--- | :--- | :--- |
-| 1 | Distant car on horizon with no box | Height `< ~25 px`, `0–2` LiDAR pts (`> 60 m`), typically inside `DontCare`. | **`Approve`** |
-| 2 | Missed GT at near/mid range | Canonical class, height `>= 25–30 px`, clear LiDAR cluster (`< 50 m`), unboxed. | Single edge miss → **`Flag`** (`[missed_car]`/`[missed_ped]`/`[missed_cyc]`); clear foreground miss or `>= 2` misses → **`Reject`** |
-| 3 | Class confusion | `cyclist` labeled as `pedestrian`, `Van` dropped, or `Truck` labeled as `car`. | Ambiguous/far → **`Flag`** (`[wrong_class]`); clear near/mid error → **`Reject`** |
-| 4 | Split or clipped `cyclist` box | Only rider or only bicycle boxed, missing the combined extent. | **`Flag`** (`[wrong_class]`) or **`Reject`** if severe |
-| 5 | Partial occlusion or image-edge truncation | Box tightly wraps the **visible** part with correct class. | **`Approve`** *(high-value Active Learning sample)* |
-| 6 | Empty LiDAR (`QC_EMPTY_LIDAR_2D`, `< 3` pts) | Far (`>= 45 m`) / small (`< 35 px`) real object vs. near (`< 30 m`) empty ghost/reflection. | Real far object → **`Approve`**; ghost/reflection → **`Reject`** (`[ghost_box]`) |
-| 7 | Loose/misaligned (`QC_PROJ_3D_2D_MISMATCH`, `QC_DEPTH_NOISY`) | Minor shift `< 10–15%` vs. box doubled/shifted off object or `< 4×4 px` (`QC_DEGENERATE_2D`). | Minor → **`Approve`**; medium → **`Flag`** (`[loose_box]`); severe/degenerate → **`Reject`** |
-| 8 | Corrupted or severely blurred frame | Unusable motion blur or `>= 2` severe defects in the same frame. | **`Reject`** (`[bad_frame]`) |
+When importing `annotations/default.json` into CVAT 3D, each cuboid carries `track_id` plus `attributes.triage_status`:
 
----
-
-## 3. Approve / Flag / Reject Decision Rules
-- **`Approve [Enter]`:** Correct labels and boxes — **always approve hard but correctly labeled frames** (occluded, crowded, small, far).
-- **`Flag [F]`:** Uncertain, minor defect, or single missed edge box. Never blindly reject when uncertain (rejecting removes the frame from replay permanently).
-- **`Reject [X]`:** Clear label corruption, foreground missed GT, severe class error, ghost box, or unusable image.
-
-### Standardized Note Tags
-`[missed_car]` · `[missed_ped]` · `[missed_cyc]` · `[wrong_class]` · `[loose_box]` · `[ghost_box]` · `[heavy_occl]` · `[bad_frame]`
+1. **`REVIEW_TRACK` (Inspect First — Sorted Highest Risk First in `triage_report.json`):**
+   - **`roof_gap_oversized`**: Empty air above the highest LiDAR point (`box.h - top_pt > 0.38 m`). Shrink `h`/`w`/`l` tightly onto the point cloud and re-lock across keyframes.
+   - **`halo_point_spill`**: Real object points sit immediately outside the cuboid boundary (`spill > 0.45`). Shift `(x, y)` onto the L-shaped LiDAR corner facing the sensor.
+   - **`bev_overlap`**: Two adjacent 3D boxes intersect physically (`BEV IoU > 0.25` for vehicles). Separate cuboids along the lane gap in BEV view.
+   - **`near_sparse_lidar`**: Box at `< 35 m` with `< 5` LiDAR points inside. Delete if ghost/reflection; adjust if drifted off a real occluded vehicle.
+   - **`teleport_jump` / `yaw_jump` / `dimension_outlier`**: Verify tracking continuity and heading arrow direction across the flagged `worst_frames`.
+2. **`MISSING_DRAFT` (Track IDs `>= 900001` — Potential Missing IDs):**
+   - Persistent unboxed 3D clusters (`>= 5` frames, filtered for overhead trees/poles and static small clutter).
+   - Jump to `[frame_start..frame_end]` in CVAT BEV view: if it is a missed vehicle/cyclist/pedestrian, adjust box dimensions/heading and change status to confirmed; if it is a roadside bush, wall, or `Truck`/`Tram`, delete the draft track.
+3. **`AUTO_OK` (Low-Risk Clean Tracks):**
+   - Already rigid-body size-locked, RTS-smoothed in World ENU, heading-flip corrected, and passed all LiDAR physics checks (`≥ 97%` BEV@0.5 Precision on validation and unseen holdout benchmarks). Skim quickly rather than frame-by-frame tuning.
 
 ---
 
-## 4. VLM Critic Alignment (`ADR-011`)
-- VLM prompts embed the concise rules from Section 1 (`include_qc_guideline=True`).
-- Unmatched VLM predictions overlapping KITTI `DontCare` / `ignore_classes` regions (`IoA >= 0.50`) are **suppressed from `vlm_only_misses`** and logged as `vlm_ignored_in_dontcare` so distant horizon cars do not inflate false disagreement scores.
-- Per `ADR-009`, VLM disagreement **never triggers `auto_reject`** directly — it escalates suspicious frames to Review Gate or confirms clean `auto_approve` candidates.
+## 3. Dense-Traffic Edge Cases in Point Cloud View
+- **Rear-view L-shape occlusion (Normal):** A car driving ahead only reflects LiDAR off its rear bumper and one side — **do not shrink length `l` to fit only the rear bumper**; maintain full rigid car length (`~4.0–4.6 m`) inferred from frames where the side is visible.
+- **Brief full occlusion behind a front vehicle (`1–10` frames):** Keep a single continuous `track_id` (4D Refiner stitches and interpolates gaps automatically); mark occluded frames `occluded = true` instead of creating a duplicate ID.
+- **Ground plane attachment:** Cuboid bottom face must sit on the local road surface (`z_ground`), never floating above the road or sunk below ground points.

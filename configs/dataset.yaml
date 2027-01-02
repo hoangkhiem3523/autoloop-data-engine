@@ -24,7 +24,7 @@ ignore_classes:
   - "Tram"
   - "Truck"
 
-# Eval-time ignore mapping for slice_eval.py (ADR-007: avoids penalizing valid detections as FPs)
+# Eval-time ignore mapping for eval_3d.py (avoids penalizing DontCare / Person as FPs)
 ignore_eval_map:
   DontCare: "*"
   Person: "pedestrian"
@@ -50,7 +50,7 @@ sequence_split:
     - "0010"
     - "0014"
     - "0019"
-  # LOCKED holdout test set: never used for active learning mining, review, or training
+  # LOCKED holdout test set: never used for threshold calibration or training
   golden_test:
     - "0013"
     - "0016"
@@ -80,7 +80,7 @@ geometry:
   max_depth_m: 80.0
   min_lidar_pts_in_2d_box: 3
   max_depth_iqr_m: 6.0
-  # Centered core crop ratio for depth IQR (ADR-008); full box is always used for is_empty.
+  # Centered core crop ratio for depth IQR; full box is always used for is_empty.
   depth_core_crop_ratio: 0.50
 
 qc:

@@ -1,4 +1,4 @@
-"""Core typed schemas shared across geometry, data loaders, QC, and model adapters."""
+"""Core typed schemas shared across 3D geometry, data loaders, QC, refinement, and CVAT I/O."""
 
 from __future__ import annotations
 
@@ -102,7 +102,7 @@ class Box3D:
 
 @dataclass(frozen=True)
 class TrackObject:
-    """Single annotated or predicted object instance in a KITTI Tracking frame."""
+    """Single annotated or prelabeled 3D object instance in a sequence frame."""
 
     frame_id: int
     track_id: int
@@ -114,6 +114,16 @@ class TrackObject:
     box2d: Box2D
     box3d: Box3D
     score: float | None = None
+
+
+@dataclass(frozen=True)
+class Detection3D:
+    """3D bounding-box detection / prelabel in KITTI rectified camera coordinates."""
+
+    canonical_class: str
+    score: float
+    box3d: Box3D
+    track_id: int = -1
 
 
 @dataclass(frozen=True)
@@ -154,21 +164,33 @@ class QCFlag:
 
 
 @dataclass(frozen=True)
-class Detection2D:
-    """2D bounding-box detection in image pixel coordinates."""
+class TrackTriageItem:
+    """Track-level Auto-QC triage verdict for CVAT multi-frame review."""
 
+    seq_id: str
+    track_id: int
     canonical_class: str
-    score: float
-    box2d: Box2D
-    class_probs: dict[str, float] = field(default_factory=dict)
+    status: Literal["AUTO_OK", "REVIEW_TRACK"]
+    risk_score: float
+    frame_start: int
+    frame_end: int
+    num_frames: int
+    reasons: list[str] = field(default_factory=list)
+    worst_frames: list[int] = field(default_factory=list)
+    metrics: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
-class CriticFeedback:
-    """Structured output returned by a VLM Critic (e.g., Qwen2.5-VL) on gated frames."""
+class MissingIdCandidate:
+    """Persistent unboxed 3D point cluster flagged as a potential Missing ID for CVAT."""
 
-    frame_id: int
-    proposed_boxes: list[Detection2D]
-    disagreement_score: float
-    rationale: str
-    raw_response: dict[str, Any] = field(default_factory=dict)
+    seq_id: str
+    draft_track_id: int
+    canonical_class: str
+    confidence: float
+    frame_start: int
+    frame_end: int
+    num_frames: int
+    mean_points: float
+    mean_range_m: float
+    boxes_by_frame: dict[int, Box3D] = field(default_factory=dict)

@@ -1,4 +1,4 @@
-"""Regression tests for retained core modules (geometry, downloader, QC, VLM, slice_eval)."""
+"""Regression tests for 3D core modules (geometry, downloader, QC, 3D evaluator, CVAT I/O)."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import pytest
 
 from autoloop.config import load_project_config
 from autoloop.core.geometry import project_box3d_to_2d
-from autoloop.core.schemas import Box2D, Box3D, Detection2D, TrackObject
+from autoloop.core.schemas import Box2D, Box3D, Detection3D, TrackObject
 from autoloop.data.download_kitti import _parallel_part_paths
 from autoloop.data.kitti_tracking import (
     _default_synthetic_calib,
@@ -16,12 +16,11 @@ from autoloop.data.kitti_tracking import (
     load_velodyne_bin,
     parse_kitti_tracking_labels,
 )
-from autoloop.eval.slice_eval import check_regression_gate, evaluate_predictions_by_slice
-from autoloop.mining.vlm_critic import build_vlm_critic_prompt, parse_vlm_response
+from autoloop.eval.eval_3d import check_regression_gate_3d, evaluate_predictions_3d
 from autoloop.qc.rules import run_sequence_qc
 
 
-def test_rt02_rt13_slice_eval_ignores_non_slice_gt_and_fail_closed_gate(tmp_path: Path) -> None:
+def test_rt02_rt13_eval_3d_ignores_non_slice_gt_and_fail_closed_gate(tmp_path: Path) -> None:
     cfg, _ = load_project_config(Path("configs"))
     root = create_synthetic_kitti_tracking(
         tmp_path / "kitti", sequences=["0013"], num_frames=3, seed=42, inject_defects=False
@@ -33,38 +32,24 @@ def test_rt02_rt13_slice_eval_ignores_non_slice_gt_and_fail_closed_gate(tmp_path
     )
     preds = {
         ("0013", fid): [
-            Detection2D(canonical_class=o.canonical_class, score=0.95, box2d=o.box2d) for o in objs
+            Detection3D(o.canonical_class, 0.95, o.box3d, track_id=o.track_id) for o in objs
         ]
         for fid, objs in frames.items()
     }
-    preds[("0000", 0)] = [Detection2D("car", 0.99, Box2D(0.0, 0.0, 50.0, 50.0))]
+    # Predictions from another sequence must be ignored by golden_test evaluator
+    preds[("0000", 0)] = [Detection3D("car", 0.99, Box3D(1.5, 1.8, 4.0, 0.0, 1.7, 20.0, 0.0))]
 
-    report = evaluate_predictions_by_slice(root, preds, cfg.dataset, split="golden_test")
-    assert report["overall"]["mAP50"] == pytest.approx(1.0)
+    report = evaluate_predictions_3d(root, preds, cfg.dataset, split="golden_test")
+    assert report["overall"]["mAP_3d"] == pytest.approx(1.0)
     assert report["slices"]["far"]["gt_count"] > 0
-    assert report["slices"]["far"]["mAP50"] == pytest.approx(1.0)
+    assert report["slices"]["far"]["mAP_3d"] == pytest.approx(1.0)
 
-    assert check_regression_gate(report, {**report, "split": "val"})["passed"] is False
-    assert check_regression_gate(report, {**report, "iou_threshold": 0.75})["passed"] is False
-    empty_easy = {
+    assert check_regression_gate_3d(report, {**report, "sequences": ["0006"]})["passed"] is False
+    bad_easy = {
         **report,
-        "slices": {**report["slices"], "easy": {"mAP50": 0.0, "gt_count": 0}},
+        "slices": {**report["slices"], "easy": {"mAP_3d": float("nan"), "gt_count": 3}},
     }
-    assert check_regression_gate(report, empty_easy)["passed"] is False
-
-
-def test_rt09_rt23_vlm_prompt_raw_decode_and_nan_conf() -> None:
-    prompt = build_vlm_critic_prompt(["car", "pedestrian"])
-    assert "[0, 1000]" in prompt
-
-    raw = 'Note [1]: detections follow -> [{"label":"car","bbox_2d":[100,200,300,400],"confidence":NaN}]'  # noqa: E501
-    dets_px = parse_vlm_response(raw, 1242, 375, ["car"], coord_mode="pixel")
-    assert len(dets_px) == 1
-    assert dets_px[0].box2d.x1 == pytest.approx(100.0)
-    assert dets_px[0].score == pytest.approx(0.8)
-
-    dets_1000 = parse_vlm_response(raw, 1242, 375, ["car"], coord_mode="qwen1000")
-    assert dets_1000[0].box2d.x1 == pytest.approx(124.2)
+    assert check_regression_gate_3d(report, bad_easy)["passed"] is False
 
 
 def test_rt10_near_plane_edge_clipping() -> None:

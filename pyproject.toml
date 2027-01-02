@@ -4,8 +4,8 @@ build-backend = "hatchling.build"
 
 [project]
 name = "autoloop-data-engine"
-version = "0.2.0"
-description = "Cross-Modal Perception Data Curation, Auto-QC & Slice Gate (2D + LiDAR-Depth + Gated VLM)"
+version = "2.1.0"
+description = "Pure-NumPy 3D Point-Cloud Post-Prelabel Refinement, Track Auto-QC & Missing-ID Engine for CVAT 3D"
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
@@ -25,8 +25,8 @@ dev = [
     "pytest-cov>=5.0",
     "ruff>=0.6",
 ]
-infer = [
-    "ultralytics>=8.3",
+research = [
+    "torch>=2.4",
 ]
 
 [project.scripts]

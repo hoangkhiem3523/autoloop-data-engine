@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 
 import numpy as np
@@ -130,6 +131,71 @@ def velo_to_image(points_velo: np.ndarray, calib: Calibration) -> tuple[np.ndarr
     return cam_rect_to_image(pts_cam, calib)
 
 
+def identity_velo_calib() -> Calibration:
+    """Return a pure-LiDAR calibration mapping Velodyne (+X fwd, +Y left, +Z up) to cam_rect."""
+    p2 = np.array(
+        [
+            [721.5377, 0.0, 609.5593, 0.0],
+            [0.0, 721.5377, 172.8540, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+        ],
+        dtype=np.float64,
+    )
+    r_rect = np.eye(4, dtype=np.float64)
+    tr_velo = np.array(
+        [
+            [0.0, -1.0, 0.0, 0.0],
+            [0.0, 0.0, -1.0, 0.0],
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ],
+        dtype=np.float64,
+    )
+    return Calibration(P2=p2, R_rect=r_rect, Tr_velo_to_cam=tr_velo, Tr_imu_to_velo=None)
+
+
+def box3d_cam_to_velo(
+    box: Box3D, calib: Calibration
+) -> tuple[np.ndarray, float, tuple[float, float, float]]:
+    """Convert KITTI cam_rect Box3D (bottom-center) to Velodyne/CVAT center, yaw_z, (l, w, h)."""
+    t_cv = calib.R_rect @ calib.Tr_velo_to_cam
+    t_vc = np.linalg.inv(t_cv)
+    center_cam = np.array([box.x, box.y - 0.5 * box.h, box.z], dtype=np.float64)
+    center_velo = t_vc[:3, :3] @ center_cam + t_vc[:3, 3]
+    heading_cam = np.array(
+        [float(np.cos(box.rotation_y)), 0.0, -float(np.sin(box.rotation_y))],
+        dtype=np.float64,
+    )
+    heading_velo = t_vc[:3, :3] @ heading_cam
+    yaw_velo = float(np.arctan2(heading_velo[1], heading_velo[0]))
+    return center_velo, yaw_velo, (float(box.l), float(box.w), float(box.h))
+
+
+def box3d_velo_to_cam(
+    center_velo: np.ndarray,
+    yaw_velo: float,
+    lwh: tuple[float, float, float],
+    calib: Calibration,
+) -> Box3D:
+    """Convert Velodyne/CVAT geometric center, yaw_z, (l, w, h) back to KITTI cam_rect Box3D."""
+    t_cv = calib.R_rect @ calib.Tr_velo_to_cam
+    c_velo = np.asarray(center_velo, dtype=np.float64).reshape(3)
+    c_cam = t_cv[:3, :3] @ c_velo + t_cv[:3, 3]
+    length, width, height = float(lwh[0]), float(lwh[1]), float(lwh[2])
+    heading_velo = np.array([float(np.cos(yaw_velo)), float(np.sin(yaw_velo)), 0.0])
+    heading_cam = t_cv[:3, :3] @ heading_velo
+    ry = float(np.arctan2(-heading_cam[2], heading_cam[0]))
+    return Box3D(
+        h=height,
+        w=width,
+        l=length,
+        x=float(c_cam[0]),
+        y=float(c_cam[1] + 0.5 * height),
+        z=float(c_cam[2]),
+        rotation_y=ry,
+    )
+
+
 def _rotation_y_matrix(ry: float) -> np.ndarray:
     c = float(np.cos(ry))
     s = float(np.sin(ry))
@@ -158,6 +224,127 @@ def box3d_to_corners_cam(box: Box3D) -> np.ndarray:
     corners = (rot @ np.vstack([x_corners, y_corners, z_corners])).T
     corners += np.array([box.x, box.y, box.z], dtype=np.float64)
     return corners
+
+
+def _polygon_signed_area(poly: list[tuple[float, float]]) -> float:
+    if len(poly) < 3:
+        return 0.0
+    area = 0.0
+    n = len(poly)
+    for i in range(n):
+        x1, y1 = poly[i]
+        x2, y2 = poly[(i + 1) % n]
+        area += x1 * y2 - x2 * y1
+    return 0.5 * area
+
+
+def _polygon_area(poly: list[tuple[float, float]]) -> float:
+    return abs(_polygon_signed_area(poly))
+
+
+def _ensure_ccw(poly: list[tuple[float, float]]) -> list[tuple[float, float]]:
+    return list(reversed(poly)) if _polygon_signed_area(poly) < 0.0 else poly
+
+
+def _box3d_bev_polygon(box: Box3D) -> list[tuple[float, float]]:
+    """Extract bottom-face (x, z) footprint normalized strictly to CCW winding."""
+    corners = box3d_to_corners_cam(box)
+    pts = [(float(corners[i, 0]), float(corners[i, 2])) for i in range(4)]
+    return _ensure_ccw(pts)
+
+
+def _is_inside_left(
+    p: tuple[float, float], a: tuple[float, float], b: tuple[float, float]
+) -> bool:
+    return (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]) >= -1e-12
+
+
+def _line_intersection(
+    s: tuple[float, float],
+    e: tuple[float, float],
+    a: tuple[float, float],
+    b: tuple[float, float],
+) -> tuple[float, float]:
+    dcx, dcy = a[0] - b[0], a[1] - b[1]
+    dpx, dpy = s[0] - e[0], s[1] - e[1]
+    n1 = a[0] * b[1] - a[1] * b[0]
+    n2 = s[0] * e[1] - s[1] * e[0]
+    denom = dcx * dpy - dcy * dpx
+    if abs(denom) < 1e-12:
+        return e
+    x = (n1 * dpx - n2 * dcx) / denom
+    y = (n1 * dpy - n2 * dcy) / denom
+    return (x, y)
+
+
+def _clip_convex_polygon(
+    subject: list[tuple[float, float]], clip: list[tuple[float, float]]
+) -> list[tuple[float, float]]:
+    """Clip a CCW convex polygon against a CCW convex clipping polygon (Sutherland-Hodgman)."""
+    output = list(subject)
+    if not output or len(clip) < 3:
+        return []
+    cp1 = clip[-1]
+    for cp2 in clip:
+        input_list = output
+        output = []
+        if not input_list:
+            break
+        s = input_list[-1]
+        for e in input_list:
+            if _is_inside_left(e, cp1, cp2):
+                if not _is_inside_left(s, cp1, cp2):
+                    output.append(_line_intersection(s, e, cp1, cp2))
+                output.append(e)
+            elif _is_inside_left(s, cp1, cp2):
+                output.append(_line_intersection(s, e, cp1, cp2))
+            s = e
+        cp1 = cp2
+    return output
+
+
+def compute_bev_iou(box_a: Box3D, box_b: Box3D) -> float:
+    """Compute exact rotated Bird's-Eye-View IoU on the KITTI (x, z) ground plane."""
+    area_a = max(0.0, float(box_a.l) * float(box_a.w))
+    area_b = max(0.0, float(box_b.l) * float(box_b.w))
+    if area_a <= 0.0 or area_b <= 0.0:
+        return 0.0
+    # Fast broad-phase circle rejection before polygon clipping
+    r_sum = 0.5 * (math.hypot(box_a.l, box_a.w) + math.hypot(box_b.l, box_b.w))
+    if math.hypot(box_a.x - box_b.x, box_a.z - box_b.z) >= r_sum:
+        return 0.0
+    poly_a = _box3d_bev_polygon(box_a)
+    poly_b = _box3d_bev_polygon(box_b)
+    inter_poly = _clip_convex_polygon(poly_a, poly_b)
+    inter_area = _polygon_area(inter_poly)
+    union = area_a + area_b - inter_area
+    if union <= 0.0:
+        return 0.0
+    return float(min(1.0, max(0.0, inter_area / union)))
+
+
+def compute_3d_iou(box_a: Box3D, box_b: Box3D) -> float:
+    """Compute exact rotated 3D IoU using KITTI bottom-center (+Y down) vertical bounds."""
+    vol_a = max(0.0, float(box_a.h) * float(box_a.w) * float(box_a.l))
+    vol_b = max(0.0, float(box_b.h) * float(box_b.w) * float(box_b.l))
+    if vol_a <= 0.0 or vol_b <= 0.0:
+        return 0.0
+    y_bot = min(float(box_a.y), float(box_b.y))
+    y_top = max(float(box_a.y - box_a.h), float(box_b.y - box_b.h))
+    inter_h = max(0.0, y_bot - y_top)
+    if inter_h <= 0.0:
+        return 0.0
+    r_sum = 0.5 * (math.hypot(box_a.l, box_a.w) + math.hypot(box_b.l, box_b.w))
+    if math.hypot(box_a.x - box_b.x, box_a.z - box_b.z) >= r_sum:
+        return 0.0
+    inter_bev = _polygon_area(
+        _clip_convex_polygon(_box3d_bev_polygon(box_a), _box3d_bev_polygon(box_b))
+    )
+    inter_vol = inter_bev * inter_h
+    union = vol_a + vol_b - inter_vol
+    if union <= 0.0:
+        return 0.0
+    return float(min(1.0, max(0.0, inter_vol / union)))
 
 
 _CUBOID_EDGES: tuple[tuple[int, int], ...] = (
