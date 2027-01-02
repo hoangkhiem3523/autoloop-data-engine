@@ -62,6 +62,13 @@ uv run autoloop evaluate-3d --predictions <preds_3d.json> --split golden_test --
 └── tests/                  # Offline unit & regression tests
 ```
 
+## Future Work (Post-`v2.1.0`)
+
+`v2.1.0` intentionally closes at the **Zero-Training / Geometry & Classical 4D Tracking** milestone to keep scope lean and leakage-free:
+
+- **Why `v2.1.0` Closes Here (`ctrl_rts` > `raysym_full`):** On unseen `research_test` (`2,212` fr), classical World-ENU `ctrl_rts` (`Car 3D AP@0.7 = 0.7207`, `BEV AP = 0.8336`, `BEV@0.5 F1 = 0.8940`, `9.7s` CPU) outperformed zero-retraining counterfactual re-query `raysym_full` (`0.7146` `3D AP`, `0.8227` `BEV AP`, `0.8651` `F1`) due to `Type-B` static-clutter false positives (`506`) and single-sweep-to-multi-sweep domain shift in frozen 1-sweep `PointPillars`. Meanwhile, only `459` zero-leakage calibration frames (`0004, 0017`) exist outside locked `research_test`, making learned refiner training on this KITTI checkpoint under-determined without out-of-fold detector retraining.
+- **Phase 2 Direction (`nuScenes` + Learned Multi-Sweep Refiner):** Benchmark on **360° `nuScenes val` (`150` strictly unseen scenes = `6,019` keyframes + `20Hz` intermediate sweeps)** with frozen pretrained **`CenterPoint` / `TransFusion-L`**, using a scene-disjoint `100 / 20 / 30` split to train an object-centric multi-sweep track refiner (`DetZero` / `LabelFormer`-style) with zero sensor domain shift and zero base-detector retraining.
+
 ## License
 
 MIT — public research data only (`KITTI Tracking`). Never commit datasets, checkpoints (`.pth`), point clouds, or `logs/`.
